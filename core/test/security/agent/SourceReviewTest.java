@@ -12,6 +12,21 @@ import security.model.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SourceReviewTest {
+    @Test void countsAnalyzerFindingsOnlyInFunctionsAtOrAboveTheThreshold() {
+        var run = new WorkflowRun("owner/project", 42, "a".repeat(40));
+        var report = JsonParser.parseString("""
+            {"commit":"%s","functions":[
+              {"probability":0.9},
+              {"probability":0.49,"analyzer_findings":[{}]},
+              {"probability":0.5,"analyzer_findings":[{},{}]},
+              {"probability":0.7,"analyzer_findings":[{}]}
+            ]}
+            """.formatted(run.commit())).getAsJsonObject();
+        var review = new SourceReview(run, report);
+        assertEquals(0.9, review.score());
+        assertEquals(3, review.corroborated());
+    }
+
     @TempDir Path project;
 
     @Test void executesReviewCommandsWithoutChangingDependencyState() throws Exception {

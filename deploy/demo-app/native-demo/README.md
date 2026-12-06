@@ -4,7 +4,8 @@
 workflow reads the compiled helper and its test in `native/`.
 
 Measured locally using CPU inference and the official checkpoint recorded in
-`linevul/provenance.json`. Neither function crossed the 0.5 review threshold.
+`linevul/provenance.json` before the line eligibility filter. Neither function
+crossed the 0.5 review threshold.
 
 | Function | Vulnerable-class probability | Ranked source lines |
 | --- | ---: | --- |
@@ -19,4 +20,5 @@ linevul/.venv/bin/python -m linevul.infer deploy/demo-app \
 ```
 
 The fake GitHub server in `tests/test_source_workflow.py` supplies a synthetic
-high score to verify that alert and urgent review commands are recorded.
+high score with analyzer evidence to verify that alert and urgent review commands
+are recorded.

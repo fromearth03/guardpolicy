@@ -488,9 +488,9 @@ How the data is executed:
 
 1. `CommandContext.evaluate` converts dependency and source evidence into an
    `Engine.Event`. The event includes CVE, package, CVSS, EPSS, exploitation flags,
-   release evidence such as `tests_passed`, and the `source_review` and
-   `source_score` fields. Older dependency telemetry supplies the existing fields
-   and receives defaults of false and zero for the source fields.
+   release evidence such as `tests_passed`, and the `source_review`,
+   `source_score`, and `source_corroborated` fields. Older dependency telemetry
+   receives defaults of false, zero, and zero for those source fields.
 2. `Policy.evaluate` (`Engine.java:198`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
@@ -513,7 +513,9 @@ How the data is executed:
    GitHub failure leaves the live decision in `promoted` status.
 6. The webhook dispatcher queues verified workflow run identities for the same
    per-project worker. `PythonTools` imports the bounded LineVul artifact when the
-   worker reaches that request. Rule 11 uses the highest function probability.
+   worker reaches that request. Rule 11 alerts at a highest function probability
+   of 0.5 or above. Rule 12 also requires at least one analyzer finding within
+   a function that meets that threshold before requesting urgent review.
    Source decisions can execute only the alert and human review commands.
    `Decision.sourceReview` carries a `SourceReview` record that copies its JSON
    tree when callers supply or retrieve it. The decision log

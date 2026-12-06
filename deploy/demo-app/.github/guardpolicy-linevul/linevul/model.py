@@ -8,16 +8,19 @@ import os
 from pathlib import Path
 import re
 
+from .source import mask_noncode
+
 
 HERE = Path(__file__).resolve().parent
 BLOCK_SIZE = 512
 THRESHOLD = 0.5
+PUNCTUATION = str.maketrans('', '', '!#$%&()*+,-./:;<=>?@[\\]^`{|}~')
 
 
 def rank_lines(code, start, offsets, special_tokens, attention, top_k):
-    """Sum incoming token attention by physical source line and rank it."""
+    """Sum incoming token attention by physical line and rank lines containing code."""
     newlines = [match.start() for match in re.finditer('\n', code)]
-    lines = code.split('\n')
+    eligible = [bool(line.translate(PUNCTUATION).strip()) for line in mask_noncode(code).split('\n')]
     scores = defaultdict(float)
     for (left, right), special, score in zip(offsets, special_tokens, attention, strict=True):
         if special or left == right:
@@ -26,7 +29,7 @@ def rank_lines(code, start, offsets, special_tokens, attention, top_k):
         if token.strip():
             left += len(token) - len(token.lstrip())
         line = bisect_left(newlines, left)
-        if lines[line].strip():
+        if eligible[line]:
             scores[start + line] += score
     ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     return [{'line': line, 'score': score} for line, score in ranked[:top_k]]

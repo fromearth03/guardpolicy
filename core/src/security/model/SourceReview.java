@@ -44,4 +44,18 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
             result = Math.max(result, function.getAsJsonObject().get("probability").getAsDouble());
         return result;
     }
+
+    /**
+     * Counts analyzer findings in functions whose model probability meets the review threshold.
+     * @return number of analyzer findings in functions at or above 0.5
+     */
+    public int corroborated() {
+        int count = 0;
+        for (var item : report.getAsJsonArray("functions")) {
+            var function = item.getAsJsonObject();
+            if (function.get("probability").getAsDouble() >= 0.5 && function.has("analyzer_findings"))
+                count += function.getAsJsonArray("analyzer_findings").size();
+        }
+        return count;
+    }
 }

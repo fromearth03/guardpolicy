@@ -68,7 +68,7 @@ class EngineRecoveryTest {
 
     @Test void sourceFixRequiresPermissionToPromote() throws Exception {
         var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
-        assertEquals(11, policy.size());
+        assertEquals(12, policy.size());
         var inputs = new java.util.HashMap<>(event(false).values());
         inputs.put("cvss", 0.0);
         inputs.put("tests_passed", true);
@@ -87,6 +87,7 @@ class EngineRecoveryTest {
         var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
         var source = new java.util.HashMap<>(event(false).values());
         source.put("affected", false);
+        source.remove("source_corroborated");
         assertTrue(policy.evaluate(new Engine.Event(source)).actions().isEmpty());
         source.put("source_review", true);
         source.put("source_score", Math.nextDown(0.5));
@@ -94,11 +95,39 @@ class EngineRecoveryTest {
         source.put("source_score", 0.5);
         var result = policy.evaluate(new Engine.Event(source));
         assertEquals(List.of("11 Review suspicious source"), result.matchedRules());
-        assertEquals(List.of(Engine.Action.alert, Engine.Action.urgent_review), result.actions());
+        assertEquals(List.of(Engine.Action.alert), result.actions());
+        source.put("source_score", Math.nextUp(0.5));
+        assertEquals(List.of(Engine.Action.alert), policy.evaluate(new Engine.Event(source)).actions());
         source.put("source_score", Double.NaN);
         assertThrows(IllegalArgumentException.class, () -> new Engine.Event(source));
         assertThrows(IllegalArgumentException.class, () -> Engine.parse(
             "RULE \"out of range\" WHEN source_score > 1.01 THEN alert;"));
+    }
+
+    @Test void urgentReviewRequiresBothThresholdsAndASourceReview() throws Exception {
+        var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
+        var source = new java.util.HashMap<>(event(false).values());
+        source.put("affected", false);
+        source.put("source_review", true);
+        source.put("source_corroborated", 1.0);
+        source.put("source_score", Math.nextDown(0.5));
+        assertTrue(policy.evaluate(new Engine.Event(source)).actions().isEmpty());
+        source.put("source_score", 0.5);
+        source.put("source_corroborated", 0.0);
+        assertEquals(List.of(Engine.Action.alert), policy.evaluate(new Engine.Event(source)).actions());
+        for (double count : new double[] {1.0, 2.0}) {
+            source.put("source_corroborated", count);
+            var result = policy.evaluate(new Engine.Event(source));
+            assertEquals(List.of("11 Review suspicious source", "12 Review corroborated source"), result.matchedRules());
+            assertEquals(List.of(Engine.Action.alert, Engine.Action.urgent_review), result.actions());
+        }
+        source.put("source_review", false);
+        assertTrue(policy.evaluate(new Engine.Event(source)).actions().isEmpty());
+        for (double count : new double[] {-1.0, 0.5}) {
+            source.put("source_corroborated", count);
+            assertThrows(IllegalArgumentException.class, () -> new Engine.Event(source));
+        }
+        assertEquals(1, Engine.parse("RULE \"many\" WHEN source_corroborated >= 2 THEN alert;").size());
     }
 
     private static Engine.Event event(boolean deployed) {

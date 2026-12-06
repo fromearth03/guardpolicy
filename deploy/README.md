@@ -75,10 +75,10 @@ Smee is available through the optional `smee` profile. To try it, set `GP_HOOK_S
 
 1. Deploy the updated agent and dashboard and confirm both webhook subscriptions are active.
 2. Copy the LineVul workflow, vendored inference, and `native/` files to the app repository. Commit and push them to `main` to run **GuardPolicy LineVul**. A pull request with C/C++ changes also runs the workflow. **Run workflow** in the Actions tab reviews all tracked C/C++ files in the selected ref.
-3. Open the workflow's job summary and artifact **guardpolicy-source-review**. Then open **Source review** in the tunneled dashboard. Check that the commit SHA matches the workflow and inspect the reviewed files, function probabilities, and ranked lines.
+3. Open the workflow's job summary and artifact **guardpolicy-source-review**. Then open **Source review** in the tunneled dashboard. Check that the commit SHA matches the workflow and inspect the reviewed files, function probabilities, ranked lines, and analyzer findings.
 4. The [safe C baseline](demo-app/native-demo/README.md) scored below the review threshold. Exercise the threshold path locally with the explicitly synthetic report in `tests/test_source_workflow.py` after building the Java core.
 
-GitHub Actions builds the C helper and runs the checkpoint on CPU. The VM downloads only the resulting JSON ZIP. Keep the decision logs under `state/reports/` to retain the dashboard's latest source review and avoid importing the same workflow run after a restart. HTTP 202 in **Recent Deliveries** means the agent queued the import. If an import failed, check the decision log, fix the token or artifact issue, and redeliver before the seven-day artifact expiry.
+GitHub Actions builds the C helper, runs the checkpoint on CPU, and scans the same C/C++ inputs with cppcheck and flawfinder. The VM downloads only the resulting JSON ZIP. Keep the decision logs under `state/reports/` to retain the dashboard's latest source review and avoid importing the same workflow run after a restart. HTTP 202 in **Recent Deliveries** means the agent queued the import. If an import failed, check the decision log, fix the token or artifact issue, and redeliver before the seven-day artifact expiry.
 
 ## Verify promotion and source publishing
 

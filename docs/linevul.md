@@ -44,9 +44,11 @@ Each function has a vulnerable-class probability and up to five ranked source li
 special tokens. Longer functions are marked `truncated`. Section 3.2 of the paper
 specifies summing attention across all 12 encoder blocks. GuardPolicy sums each token's
 incoming attention across heads and blocks, then groups by source line using token offsets.
-Special tokens and blank lines are excluded from line rankings. The replication script's
-localization code uses only the first block. GuardPolicy imports ranked lines as review
-findings when the function probability exceeds 0.5. Attention scores are review hints.
+The ranking excludes special tokens and lines containing only whitespace, comments,
+preprocessor directives, or punctuation. Lines with code and an inline comment stay
+eligible. The replication script's localization code uses only the first block.
+GuardPolicy imports ranked lines as review findings when the function probability
+exceeds 0.5. Attention scores are review hints.
 [LineVul paper](https://doi.org/10.1145/3524842.3528452) · [Replication code](https://github.com/awsm-research/LineVul/blob/9401ec6e60b762a9308645961268203244bee048/linevul/linevul_main.py#L705-L724)
 
 ## Automatic reviews on GitHub Actions
@@ -56,29 +58,46 @@ push to `main` or a pull request. A manual dispatch scores all tracked C/C++
 files. The workflow builds and tests the C cart helper with GCC, downloads and
 caches the official checkpoint by SHA-256, and checks its digest on each run.
 The runner installs a CPU-only PyTorch wheel and uses the pinned CodeBERT
-tokenizer revision. The standalone app vendors the four inference files under
+tokenizer revision. The standalone app vendors the inference and analyzer files under
 `.github/guardpolicy-linevul/`. Update those copies along with the original
 files, as checked by the Python test suite.
 
 The artifact `guardpolicy-source-review` contains `source-review.json`. It
 uses the existing report fields and adds the commit SHA, selected files,
-function names where available, and the text of ranked lines. The agent
+function names where available, the text of ranked lines, and `analyzer_findings`
+for each function. Each analyzer finding includes `tool`, `rule_id`, `line`,
+`severity`, and `message`. The agent
 receives `workflow_run` for the configured repository, verifies its HMAC
 signature, and queues completed successful runs of **GuardPolicy LineVul**.
 The worker lists the run's artifacts with an Actions read token, follows the
 signed download redirect without the token, and reads one ZIP entry in memory.
 The compressed download and expanded JSON each have a 512 KiB limit. The
 importer binds the report to the signed commit SHA and validates files,
-probabilities, and ranked lines before passing the evidence to the policy.
+probabilities, ranked lines, and analyzer findings before passing the evidence
+to the policy. Earlier reports still import with zero analyzer findings.
 
-The maximum function probability is `source_score`. Rule 11 records
-`alert` and `urgent_review` at 0.5 or higher. The report independently marks
-ranked lines as findings when a probability exceeds 0.5, following the
-existing LineVul convention. The agent records a `SOURCE_REVIEW` decision
-with the run ID, commit, scores, ranked lines, matched rules, and commands.
+The job installs cppcheck 2.13.0 from Ubuntu 24.04 apt package
+`2.13.0-2ubuntu3` and flawfinder 2.0.20 from pip. Both run on the same
+selected C/C++ paths as LineVul. cppcheck enables warning and portability
+checks, honors inline suppressions, and emits XML. flawfinder emits CSV
+at risk level 2 and above. The workflow matches each diagnostic's primary
+file and line to inclusive function spans. The step summary reports how
+many analyzer findings matched a scored function and how many scored
+functions at the review threshold had analyzer evidence.
+
+The maximum probability is `source_score`. Rule 11 records `alert` for
+the review lead at 0.5 or higher. `source_corroborated` counts analyzer
+findings inside functions that individually score at least 0.5. Rule 12
+records `urgent_review` when at least one finding meets that condition.
+The report continues to emit top-level ranked-line findings for probabilities
+strictly above 0.5, following the existing LineVul convention. The agent
+records a `SOURCE_REVIEW` decision with the run ID, commit, scores, ranked
+lines, analyzer findings, matched rules, and commands.
 Successful imports are deduplicated by repository and workflow run ID using
 the retained decision logs. The dashboard shows the latest successful import,
-including its recorded time, reviewed files, and highlighted lines.
+including its recorded time, reviewed files, highlighted lines, and
+individual analyzer findings. Each function shows a **Corroborated** badge
+when an analyzer finding falls within its span, or **Model only** otherwise.
 
 See the [deployment steps](../deploy/README.md#demonstrate-automatic-cc-review)
 and [measured C baseline](../deploy/demo-app/native-demo/README.md).
@@ -111,9 +130,24 @@ linevul/.venv/bin/python -m linevul.evaluate \
   --out docs/linevul-metrics.json
 ```
 
+## Limitations
+
+Ding et al. (2024) evaluated textually similar vulnerable and patched function
+pairs in PrimeVul. Code models often assigned the same label to both versions.
+StarCoder2 correctly labeled both versions in 2.30% of pairs. Our LineVul
+measurement for CVE-2021-37652 scored the vulnerable function at 0.9994 and
+the fixed function at 0.9993. Both scores would alert the review lead.
+[Ding et al., Vulnerability Detection with Code Language Models: How Far Are We?](https://arxiv.org/abs/2403.18624v2)
+
+Corroboration prioritizes functions where a static analyzer also reports a
+diagnostic. Matching by file and line range can associate a diagnostic
+about a different issue in the same function. A reviewer still needs to
+verify each finding and determine whether the code is vulnerable.
+
 ## C demo
 
-These are the probabilities and ranked lines from the `review-scan` command above.
+These are the original probabilities and ranked lines from the `review-scan`
+command above, recorded before the line eligibility filter.
 The unchecked copy on line 6 ranked third in its function. The model missed the
 overflow at the 0.5 threshold and neither function produced a dashboard finding.
 The `scan` command reports `incomplete` for the demo's dependency inventory and
