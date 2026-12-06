@@ -23,8 +23,8 @@ powershell -NoProfile -File training\run.ps1
 
 Return the entire `training/artifacts` folder. It contains the weights, metrics,
 predictions and Python dependency versions. Keep `training/data/provenance.json`
-with the results. This baseline requires a CPU. Evaluating or adapting the released
-LineVul transformer is a separate experiment that depends on available hardware.
+with the results. This baseline requires a CPU. See the [LineVul CPU experiment](../docs/linevul.md)
+for inference with the released transformer and the matched PrimeVul comparison.
 
 To review owned C/C++ functions, create a JSON array with `file` (project-relative
 path), `start` and `end` (inclusive, one-based) for each function to score.
