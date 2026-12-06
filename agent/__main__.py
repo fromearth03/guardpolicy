@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import sys
+import subprocess
 import time
 
 from .controller import scan, check_candidate, write_report
@@ -33,6 +34,8 @@ def cli():
     release.add_argument('store', type=Path)
     release.add_argument('candidate')
     release.add_argument('--checks', type=Path, required=True)
+    repair = commands.add_parser('repair-demo', help='Update and verify real packages in a new sandbox')
+    repair.add_argument('--output', type=Path, default=Path('data/auto-update'))
     dashboard = commands.add_parser('dashboard', help='Serve reports locally')
     dashboard.add_argument('--report', type=Path, default=Path('data/latest.json'))
     dashboard.add_argument('--release-report', type=Path)
@@ -53,6 +56,11 @@ def cli():
             result = promote(args.store, args.candidate, args.checks)
             print(json.dumps(result, indent=2))
             return 0 if result['status'] == 'promoted' else 1
+        elif args.command == 'repair-demo':
+            from .sandbox_update import repair_demo
+            store, result = repair_demo(args.output)
+            print(json.dumps({'release_store': str(store), **result}, indent=2))
+            return 0 if result['status'] == 'promoted' else 1
         elif args.command == 'dashboard':
             from .dashboard import serve
             serve(args.report, args.port, args.release_report)
@@ -70,7 +78,7 @@ def cli():
                 if args.command == 'scan':
                     return 1 if args.gate and result['status'] != 'clean' else 0
                 time.sleep(args.interval)
-    except (ValueError, KeyError, OSError) as error:
+    except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f'GuardPolicy: {error}', file=sys.stderr)
         return 2
     except KeyboardInterrupt:

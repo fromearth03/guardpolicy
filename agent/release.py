@@ -32,7 +32,7 @@ def _check(command, path, phase):
         return False
 
 
-def promote(store: Path, name: str, checks: Path):
+def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None):
     """Scan and check a staged release, then atomically update the active pointer."""
     store = store.resolve(strict=True)
     versions = (store / 'versions').resolve(strict=True)
@@ -49,10 +49,18 @@ def promote(store: Path, name: str, checks: Path):
         prior = active.resolve(strict=True)
         if prior.parent != versions or prior == candidate:
             raise ValueError('Expected distinct active and candidate releases within the store')
-        baseline = scan(prior)
+        def inventory_path(release):
+            if inventory_subdir is None:
+                return release
+            directory = (release / inventory_subdir).resolve(strict=True)
+            if not directory.is_relative_to(release) or directory == release:
+                raise ValueError('Inventory directory must be inside the release')
+            return directory
+
+        baseline = scan(inventory_path(prior))
         tests = _check(config['test'], candidate, 'test')
         ready = tests and _check(config['health'], candidate, 'preflight')
-        updated = scan(candidate)
+        updated = scan(inventory_path(candidate))
         result = check_candidate(baseline, updated, tests_passed=tests, health_ok=ready)
         if result['status'] == 'eligible':
             _link(active, candidate)
@@ -63,9 +71,16 @@ def promote(store: Path, name: str, checks: Path):
                 if not healthy:
                     _link(active, prior)
             result['status'] = 'promoted' if healthy else 'rolled_back'
+            result['activation_health_ok'] = healthy
         result['active'] = active.resolve().name
         result['candidate'] = candidate.name
         result['timestamp'] = datetime.now(timezone.utc).isoformat()
+        if update_evidence is not None:
+            result['update_evidence'] = {
+                **update_evidence,
+                'before_advisories': len(baseline['findings']),
+                'after_advisories': len(updated['findings']),
+            }
         write_report(store / 'history' / (uuid.uuid4().hex + '.json'), result)
         write_report(store / 'release-result.json', result)
         return result

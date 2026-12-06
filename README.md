@@ -40,14 +40,27 @@ before promotion.
 
 ## Update and rollback
 
+With Python, Java, npm, Node.js and Go installed, run the automatic repair in a
+fresh sandbox:
+
 ```bash
-bash scripts/demo.sh
+bash scripts/build-core.sh
+python3 -m agent repair-demo
+python3 -m agent dashboard --release-report data/auto-update/latest-release.json
 ```
 
-The demo scans two-package SBOM snapshots, blocks a candidate with unresolved advisories,
-rolls back an active pointer after an injected health failure, then promotes a healthy
-candidate. OSV and EPSS are queried live. The fixture test and health hook validate
-demo inventory and marker files.
+The updater installs the sandbox's pinned baseline dependencies, generates an inventory
+from the npm lockfile and Go's resolved module list, and checks OSV. It selects published
+same-major upgrades that clear all known advisories, edits the real package manifests,
+and prepares a candidate. It runs the npm and Go tests, checks the HTTP health endpoint,
+rescans, and promotes the candidate after verification. The dashboard's Maintenance view
+shows the version changes, advisory counts before and after, and the release checks.
+The updater demo currently exercises direct npm and Go dependencies. Detection covers
+all eight ecosystems above.
+
+Run `bash scripts/demo.sh` for the separate controller test that demonstrates a
+blocked candidate, an injected health failure followed by rollback, and successful
+promotion using SBOM snapshots.
 
 The GitHub workflow scans on a schedule and on pull requests. The Dependabot example
 covers eight package ecosystems. Add the relevant entries to the application repository,

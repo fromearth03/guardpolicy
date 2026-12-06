@@ -193,6 +193,44 @@ function renderChecks(ecosystems) {
   $('warnings').hidden = notices.length === 0;
 }
 
+function renderReleaseChanges(release) {
+  const target = $('release-changes');
+  target.replaceChildren();
+  const evidence = release.update_evidence;
+  if (evidence?.changes?.length) {
+    const changes = element('ul', undefined, 'update-list');
+    for (const change of evidence.changes) {
+      const row = element('li');
+      row.append(element('strong', change.package),
+        element('span', nameOf(change.ecosystem) + ' · ' + change.from + ' → ' + change.to, 'secondary'));
+      changes.append(row);
+    }
+    const updateTitle = release.status === 'promoted'
+      ? 'Dependency updates in the active sandbox release'
+      : 'Dependency updates in the staged candidate';
+    target.append(element('h4', updateTitle), changes,
+      element('p', `Sandbox scan: ${evidence.before_advisories} before → ${evidence.after_advisories} after`, 'secondary'));
+  }
+  const promoted = release.status === 'promoted';
+  for (const [label, items] of [
+    [promoted ? 'Advisory records cleared in the active release' : 'Advisory records cleared in the candidate scan', release.removed_findings],
+    ['Unresolved advisory records in the candidate', release.remaining_findings],
+  ]) {
+    if (!items?.length) continue;
+    const details = element('details', undefined, 'advisory-details');
+    const list = element('ul');
+    for (const [ecosystem, name, id] of items) {
+      const item = element('li');
+      const link = element('a', id);
+      link.href = 'https://osv.dev/vulnerability/' + encodeURIComponent(id);
+      item.append(link, document.createTextNode(' · ' + nameOf(ecosystem) + ' · ' + name));
+      list.append(item);
+    }
+    details.append(element('summary', `${label} (${items.length})`), list);
+    target.append(details);
+  }
+}
+
 async function renderRelease() {
   try {
     const response = await fetch('/api/release', {cache: 'no-store'});
@@ -201,20 +239,26 @@ async function renderRelease() {
     if (!release) {
       $('release-status').textContent = 'No release report configured.';
       $('release-evidence').replaceChildren();
+      $('release-changes').replaceChildren();
       return;
     }
-    $('release-status').textContent = `${releaseLabels[release.status] || release.status} · ${dateLabel(release.timestamp)}`;
+    const scope = release.update_evidence?.scope ? release.update_evidence.scope + ' · ' : '';
+    $('release-status').textContent = `${scope}${releaseLabels[release.status] || release.status} · ${dateLabel(release.timestamp)}`;
     $('release-evidence').replaceChildren(
       detailRow('Active release', release.active || 'Unknown'),
       detailRow('Candidate', release.candidate || 'Unknown'),
       checkRow('Candidate tests', release.tests_passed, 'Failed'),
       checkRow('Health check', release.status === 'rolled_back' ? false : release.health_ok, 'Failed'),
       checkRow('Rescan coverage', release.scans_complete, 'Incomplete'),
-      detailRow('Remaining advisory records', integer.format(release.remaining_findings.length)),
+      detailRow(release.status === 'promoted' ? 'Advisory records cleared in release' : 'Advisory records cleared in candidate',
+        integer.format(release.removed_findings.length)),
+      detailRow('Advisory records remaining in candidate', integer.format(release.remaining_findings.length)),
     );
+    renderReleaseChanges(release);
   } catch {
     $('release-status').textContent = 'Release report unavailable.';
     $('release-evidence').replaceChildren();
+    $('release-changes').replaceChildren();
   }
 }
 
