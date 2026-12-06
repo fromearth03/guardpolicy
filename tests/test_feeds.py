@@ -1,5 +1,7 @@
 import unittest
-from agent.feeds import cvss3, normalize_advisory, FeedError
+from unittest.mock import patch
+from agent.feeds import cvss3, normalize_advisory, Feeds
+from agent.inventory import Dependency, Inventory
 
 class FeedTests(unittest.TestCase):
     def test_cvss_critical(self):
@@ -27,5 +29,20 @@ class FeedTests(unittest.TestCase):
     def test_withdrawn_advisory_is_not_active(self):
         result=normalize_advisory({'id':'TEST-1','withdrawn':'2020-01-01T00:00:00Z'})
         self.assertTrue(result['withdrawn'])
+
+    @patch('agent.feeds.fetch_json')
+    def test_null_epss_preserves_osv_findings_and_discloses_enrichment_error(self, fetch):
+        identifier = 'CVE-2024-1234'
+        fetch.side_effect = [
+            {'results': [{'vulns': [{'id': identifier}]}]},
+            {'id': identifier},
+            {'status': 'OK', 'data': [{'cve': identifier, 'epss': None}]},
+        ]
+        inventory = Inventory((Dependency('npm', 'demo', '1.0.0', 'bom.json'),), ('bom.json',), ())
+        result = Feeds().scan(inventory)
+        self.assertTrue(result['lookup_complete'])
+        self.assertEqual(identifier, result['findings'][0]['id'])
+        self.assertIsNone(result['findings'][0]['epss'])
+        self.assertEqual(1, len(result['enrichment_errors']))
 
 if __name__=='__main__':unittest.main()

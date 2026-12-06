@@ -1,5 +1,6 @@
 """Promote a verified release in a local release store, with automatic rollback."""
 from pathlib import Path
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -32,9 +33,9 @@ def _check(command, path, phase, timeout=120):
         return False
 
 
-def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None,
-            expected_active: Path | None = None, test_timeout=120):
-    """Scan and check a staged release, then atomically update the active pointer."""
+@contextmanager
+def locked_release(store: Path, name: str, expected_active: Path | None = None):
+    """Validate release paths and hold the pointer lock throughout a transaction."""
     store = store.resolve(strict=True)
     versions = (store / 'versions').resolve(strict=True)
     active = store / 'active'
@@ -42,7 +43,6 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
     if candidate.parent != versions or name in ('', '.', '..') or candidate.is_symlink():
         raise ValueError('Candidate must be a direct release directory')
     candidate = candidate.resolve(strict=True)
-    config = json.loads(checks.read_text())
     with (store / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if not active.is_symlink():
@@ -52,6 +52,14 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
             raise ValueError('Expected distinct active and candidate releases within the store')
         if expected_active is not None and prior != expected_active:
             raise ValueError('Active release changed while preparing the update')
+        yield active, prior, candidate
+
+
+def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None,
+            expected_active: Path | None = None, test_timeout=120):
+    """Scan and check a staged release, then atomically update the active pointer."""
+    config = json.loads(checks.read_text())
+    with locked_release(store, name, expected_active) as (active, prior, candidate):
         def inventory_path(release):
             if inventory_subdir is None:
                 return release
