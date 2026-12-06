@@ -4,11 +4,21 @@ from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
+import os
 from pathlib import Path
+import re
+from stat import S_ISREG
 from time import monotonic
 from urllib.parse import urlsplit
 
+from .review import SUPPORTED
+
 WEB = Path(__file__).resolve().parents[1] / 'web'
+FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<rect width="32" height="32" rx="8" fill="#1a373e"/>
+<path d="M16 5l8 4v7c0 7-8 11-8 11s-8-4-8-11V9l8-4zm-4 11 3 3 5-6"
+ fill="none" stroke="#6edbcf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>'''
 
 
 def health_endpoint(url):
@@ -60,11 +70,96 @@ def live_status(endpoint, store):
     return {'service': service, 'release': release}
 
 
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+
+
+def agent_events(directory, configured_log):
+    if configured_log is None:
+        # AgentMain creates a fresh default log per run and atomically replaces it on updates.
+        candidates = []
+        for path in directory.glob('agent-events-*.json'):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if S_ISREG(info.st_mode):
+                candidates.append((info.st_mtime_ns, path))
+        configured_log = max(candidates, default=(0, None))[1]
+    if configured_log is None:
+        return None
+    events = read_json(configured_log)
+    if events is not None and (not isinstance(events, list) or any(not isinstance(event, dict) for event in events)):
+        raise ValueError('Expected a Java agent decision log array')
+    return events
+
+
+def source_review(report, configured_review, root):
+    if configured_review:
+        review = read_json(configured_review)
+    else:
+        scan = read_json(report)
+        review = scan.get('source_review') if isinstance(scan, dict) else None
+    if review is None:
+        return None
+    if (not isinstance(review, dict) or review.get('language') != 'c-cpp'
+            or not isinstance(review.get('model'), str) or not isinstance(review.get('findings'), list)):
+        raise ValueError('Expected a C/C++ source review report')
+    if not root:
+        return review
+
+    files = {}
+
+    def source_lines(filename):
+        if filename not in files:
+            files[filename] = []
+            relative = Path(filename)
+            try:
+                path = (root / relative).resolve(strict=True)
+                if (not relative.is_absolute() and path.is_relative_to(root) and path.is_file()
+                        and path.suffix.lower() in SUPPORTED):
+                    files[filename] = path.read_text(encoding='utf-8').splitlines()
+            except (OSError, UnicodeError, RuntimeError):
+                pass  # The evidence remains readable when its source file is unavailable.
+        return files[filename]
+
+    for function in review.get('functions', []):
+        lines = source_lines(function['file'])
+        start, end = function['start'], function['end']
+        if type(start) is not int or type(end) is not int or not 1 <= start <= end:
+            raise ValueError('Invalid function span')
+        if end <= len(lines):
+            # The native report identifies functions by span. Show a name when the declaration has one.
+            declaration = '\n'.join(lines[start - 1:end]).split('{', 1)[0]
+            match = re.search(r'([~\w]+(?:::[~\w]+)*)\s*\(', declaration)
+            if match:
+                function.setdefault('name', match[1])
+        for hint in function.get('suspicious_lines', []):
+            number = hint['line']
+            if type(number) is int and start <= number <= min(end, len(lines)):
+                hint['text'] = lines[number - 1]
+    for finding in review['findings']:
+        lines = source_lines(finding['file'])
+        number = finding['line']
+        if type(number) is int and 1 <= number <= len(lines):
+            finding['text'] = lines[number - 1]
+    return review
+
+
 def serve(report: Path, port: int, release: Path | None = None, *,
           release_store: Path | None = None, health_url: str | None = None, alert_report: Path | None = None):
     endpoint = health_endpoint(health_url) if health_url is not None else None
     if release is None and release_store is not None:
         release = release_store / 'release-result.json'
+    log_path = os.environ.get('GUARDPOLICY_AGENT_LOG')
+    review_path = os.environ.get('GUARDPOLICY_SOURCE_REPORT')
+    review_root = os.environ.get('GUARDPOLICY_SOURCE_ROOT')
+    log_path = Path(log_path) if log_path else None
+    review_path = Path(review_path) if review_path else None
+    review_root = Path(review_root).resolve() if review_root else None
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -73,18 +168,27 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                 '/': (WEB / 'index.html', 'text/html; charset=utf-8'),
                 '/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
                 '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
+                '/favicon.svg': (None, 'image/svg+xml'),
                 '/api/report': (report, 'application/json'),
                 '/api/release': (release, 'application/json'),
                 '/api/alert': (alert_report, 'application/json'),
                 '/api/health': (None, 'application/json'),
+                '/api/agent-log': (None, 'application/json'),
+                '/api/source-review': (None, 'application/json'),
             }
             if route not in assets:
                 self.send_error(404)
                 return
             path, content_type = assets[route]
             try:
-                if route == '/api/health':
+                if route == '/favicon.svg':
+                    data = FAVICON
+                elif route == '/api/health':
                     data = json.dumps(live_status(endpoint, release_store)).encode()
+                elif route == '/api/agent-log':
+                    data = json.dumps(agent_events(Path('data'), log_path), allow_nan=False).encode()
+                elif route == '/api/source-review':
+                    data = json.dumps(source_review(report, review_path, review_root), allow_nan=False).encode()
                 else:
                     data = path.read_bytes() if path else b'null'
             except FileNotFoundError:
@@ -92,6 +196,9 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                     self.send_error(404)
                     return
                 data = b'null'
+            except (OSError, ValueError, TypeError, KeyError):
+                self.send_error(500, 'Dashboard evidence could not be read')
+                return
             self.send_response(200)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data)))
