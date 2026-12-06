@@ -11,7 +11,7 @@ Requirements: Python 3.11+, Java 17+, Bash, and internet access for live feeds. 
 ```bash
 bash scripts/build-core.sh
 python3 -m unittest discover -s tests -v
-python3 -m agent scan fixtures/baseline
+python3 -m agent scan fixtures/multi-ecosystem
 python3 -m agent dashboard
 ```
 

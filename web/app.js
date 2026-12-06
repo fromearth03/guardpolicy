@@ -72,7 +72,7 @@ async function refresh() {
     $('warning-list').replaceChildren(...notices.map(notice => element('li', notice)));
     $('warnings').hidden = !notices.length;
     const prior = $('ecosystem').value;
-    const ecosystems = [...new Set(report.findings.map(item => item.ecosystem))].sort();
+    const ecosystems = [...new Set(report.inventory.dependencies.map(item => item.ecosystem))].sort();
     $('ecosystem').replaceChildren(new Option('All ecosystems', ''), ...ecosystems.map(item => new Option(item, item)));
     if (ecosystems.includes(prior)) $('ecosystem').value = prior;
     const review = report.source_review;
