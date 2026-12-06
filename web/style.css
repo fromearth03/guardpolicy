@@ -1,0 +1,42 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b1318;
+  --panel: #101d24;
+  --line: #263841;
+  --fg: #e7f0f1;
+  --muted: #a4b7bf;
+  --accent: #59dbb0;
+  --notice: #ffc784;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); margin: 0; }
+.bar { display: flex; align-items: center; justify-content: space-between; min-height: 64px; padding: 0 max(24px, calc((100% - 1180px) / 2)); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--fg); font-weight: 700; text-decoration: none; }
+.mark { background: var(--accent); color: #10221c; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; }
+#connection, .secondary { color: var(--muted); }
+main { max-width: 1228px; margin: auto; padding: 42px 24px; }
+.overview, .table-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.eyebrow { color: var(--accent); letter-spacing: .14em; font: 700 12px monospace; margin: 0 0 10px; }
+h1 { font-size: clamp(28px, 5vw, 44px); line-height: 1.1; margin: 0; letter-spacing: -.045em; }
+h2 { font-size: 18px; margin: 0; }
+.stats { margin: 22px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.stats article, .findings, .warnings { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.stats article { padding: 16px 18px; }
+.stats p { color: var(--muted); margin: 0 0 4px; }
+.stats strong { font-size: 30px; font-variant-numeric: tabular-nums; }
+.stats .state { font-size: 22px; text-transform: capitalize; }
+.state[data-status=clean] { color: var(--accent); }
+.state[data-status=incomplete], .state[data-status=findings], .warnings { color: var(--notice); }
+.findings, .warnings { padding: 18px; margin-bottom: 18px; }
+.warnings ul { margin: 8px 0 0; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+button, input, select { background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+button { cursor: pointer; color: var(--accent); }
+.table-scroll { overflow: auto; }
+table { border-collapse: collapse; width: 100%; margin-top: 14px; }
+td, th { text-align: left; padding: 10px; border-top: 1px solid var(--line); vertical-align: top; }
+th, small { color: var(--muted); }
+a { color: var(--accent); }
+summary { cursor: pointer; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

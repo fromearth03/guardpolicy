@@ -1,0 +1,38 @@
+name: Dependency security
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependency-security-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  scanner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: bash scripts/build-core.sh
+      - run: python -m unittest discover -s tests -v
+      - name: Scan verification inventory
+        run: python -m agent scan fixtures/candidate --gate
+      - name: Save advisory and policy report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-security-report
+          path: data/latest.json
+          if-no-files-found: ignore

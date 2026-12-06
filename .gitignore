@@ -1,0 +1,13 @@
+.env
+.venv/
+data/
+core/build/
+__pycache__/
+*.pyc
+training/artifacts/
+training/data/
+training/models/
+training/.venv/
+*.log
+*.key
+*.pem

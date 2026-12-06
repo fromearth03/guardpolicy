@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GuardPolicy | Dependency security</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="bar"><a href="/" class="brand"><span class="mark" aria-hidden="true">G</span> GuardPolicy</a><span id="connection" role="status">Loading report</span></header>
+  <main>
+    <div class="overview">
+      <div><p class="eyebrow">SECURITY MONITOR</p><h1>Dependency security</h1><p id="project" class="secondary">Waiting for a scan report.</p></div>
+      <button id="refresh" type="button">Refresh report</button>
+    </div>
+    <section class="stats" aria-label="Scan summary">
+      <article><p>Packages checked</p><strong id="packages">–</strong></article>
+      <article><p>Advisories</p><strong id="advisories">–</strong></article>
+      <article><p>Urgent review</p><strong id="urgent">–</strong></article>
+      <article><p>Scan status</p><strong id="status" class="state">–</strong></article>
+    </section>
+    <section id="warnings" class="warnings" hidden><h2>Coverage and feed notices</h2><ul id="warning-list"></ul></section>
+    <section class="findings">
+      <div class="table-head">
+        <h2>Advisory findings</h2>
+        <div class="controls">
+          <label><span class="sr-only">Search findings</span><input id="search" type="search" placeholder="Search package or advisory"></label>
+          <label><span class="sr-only">Filter by ecosystem</span><select id="ecosystem"><option value="">All ecosystems</option></select></label>
+        </div>
+      </div>
+      <p id="empty" class="secondary">Run a scan to populate findings.</p>
+      <div class="table-scroll">
+        <table id="finding-table" hidden>
+          <thead><tr><th scope="col">Package</th><th scope="col">Advisory</th><th scope="col">CVSS</th><th scope="col">EPSS</th><th scope="col">Policy decision</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+    <section id="release-card" class="findings" hidden>
+      <h2>Latest release decision</h2>
+      <p id="release-status"></p>
+      <p id="release-evidence" class="secondary"></p>
+    </section>
+    <section id="source-review" class="findings" hidden>
+      <h2>Source review</h2>
+      <p id="source-model" class="secondary"></p>
+      <ul id="source-list"></ul>
+    </section>
+  </main>
+</body>
+</html>
