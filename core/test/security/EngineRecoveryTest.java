@@ -1,0 +1,77 @@
+package security;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+/*
+ * Testing strategy: valid versus invalid syntax, lexical and semantic errors, duplicate names,
+ * missing delimiters between rules, junk between finished rules, no rules, normal versus
+ * oversized unary nesting (48/49 and 10,000), and safe versus suppressed release actions.
+ */
+class EngineRecoveryTest {
+    private static final String ALERT = " WHEN affected == true THEN alert;";
+    private static final String VALID = "RULE \"valid\"" + ALERT;
+
+    @Test void syntaxLexicalAndSemanticErrorsSkipOnlyTheirRules() {
+        var parsed = Engine.parseRecovering("""
+            RULE "first" WHEN NOT (affected == false OR cvss < 7) THEN alert;
+            RULE "missing terminator" WHEN affected == true THEN alert
+            RULE "bad token" WHEN affected == @true THEN rollback;
+            RULE "valid" WHEN unsupported == true THEN alert;
+            RULE "valid" WHEN affected == true THEN alert;
+            RULE "valid" WHEN affected == true THEN block_deployment;
+            """);
+        assertEquals(4, parsed.errors().size(), parsed.errors().toString());
+        assertEquals(2, parsed.policy().size());
+        assertEquals(List.of("first", "valid"), parsed.policy().evaluate(event(false)).matchedRules());
+        assertThrows(UnsupportedOperationException.class, () -> parsed.errors().clear());
+    }
+
+    @Test void validRulesEitherSideOfStrayTokensAreRetained() {
+        var parsed = Engine.parseRecovering(VALID + " stray " + "RULE \"later\"" + ALERT);
+        assertEquals(List.of("valid", "later"), parsed.policy().evaluate(event(false)).matchedRules());
+        assertEquals(1, parsed.errors().size());
+    }
+
+    @Test void emptyAndAllInvalidPoliciesHaveNoExecutableRulesAndStrictParseRejectsThem() {
+        for (String source : List.of("", "# only comment", "RULE \"bad\" WHEN epss > 1.1 THEN nope;")) {
+            assertFalse(Engine.parseRecovering(source).errors().isEmpty());
+            assertEquals(0, Engine.parseRecovering(source).policy().size());
+            assertThrows(IllegalArgumentException.class, () -> Engine.parse(source));
+        }
+    }
+
+    @Test void nestingBoundaryAndStackOverflowRegression() {
+        String head = "RULE \"deep\" WHEN ";
+        String tail = "affected == true THEN alert;";
+        assertEquals(1, Engine.parse(head + "NOT ".repeat(48) + tail).size());
+        var pastLimit = Engine.parseRecovering(head + "NOT ".repeat(49) + tail + VALID);
+        assertTrue(pastLimit.errors().getFirst().contains("48 nested expressions"));
+        var oversized = Engine.parseRecovering(head + "NOT ".repeat(10000) + tail + VALID);
+        assertTrue(oversized.errors().getFirst().contains("512 tokens"));
+        assertEquals(1, oversized.policy().size());
+    }
+
+    @Test void deploymentConflictAndRollbackWithoutCandidateAreSuppressed() throws Exception {
+        var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
+        var original = policy.evaluate(event(false));
+        assertTrue(original.actions().contains(Engine.Action.block_deployment));
+        assertFalse(original.actions().contains(Engine.Action.deploy_patch));
+        var custom = Engine.parse("RULE \"rollback\" WHEN affected == true THEN rollback;");
+        assertTrue(custom.evaluate(event(false)).actions().isEmpty());
+        assertEquals(List.of(Engine.Action.rollback), custom.evaluate(event(true)).actions());
+    }
+
+    private static Engine.Event event(boolean deployed) {
+        return new Engine.Event(Map.ofEntries(
+            Map.entry("cve", "CVE-2024-1234"), Map.entry("package", "example"),
+            Map.entry("cvss", 9.0), Map.entry("epss", 0.7), Map.entry("affected", true), Map.entry("kev", false),
+            Map.entry("exploit", false), Map.entry("exposed", true), Map.entry("patch_available", true),
+            Map.entry("tests_passed", true), Map.entry("health_ok", true), Map.entry("patch_verified", true),
+            Map.entry("scan_ok", true), Map.entry("candidate_deployed", deployed)));
+    }
+}
