@@ -41,12 +41,25 @@ services:
     build: ./smee
     image: gp-smee:local
     container_name: gp-smee
+    profiles: [smee]
     restart: unless-stopped
     mem_limit: 56m
     memswap_limit: 56m
     pids_limit: 32
     depends_on: [agent]
     command: ['--url', '${SMEE_URL:?Set SMEE_URL to your Smee channel URL}', '--target', 'http://gp-agent:8766/webhook/github']
+    networks: [demo]
+  tunnel:
+    # Cloudflare quick tunnel: forwards GitHub's original bytes, so the HMAC signature still verifies.
+    # Outbound only. The public trycloudflare.com URL changes on restart; update the GitHub webhook URL.
+    image: cloudflare/cloudflared:2025.11.1
+    container_name: gp-tunnel
+    restart: unless-stopped
+    mem_limit: 64m
+    memswap_limit: 64m
+    pids_limit: 64
+    depends_on: [agent]
+    command: ['tunnel', '--no-autoupdate', '--url', 'http://gp-agent:8766']
     networks: [demo]
   dashboard:
     build:
