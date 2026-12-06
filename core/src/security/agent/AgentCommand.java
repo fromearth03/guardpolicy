@@ -33,6 +33,7 @@ sealed interface AgentCommand {
             case stage_patch -> new ApplyUpdate();
             case manual_review -> new ManualReview();
             case deploy_patch -> new Promote();
+            case open_fix_pr -> new OpenFixPr();
             case rollback -> new Rollback();
         };
     }
@@ -90,6 +91,18 @@ sealed interface AgentCommand {
          */
         @Override public void execute(CommandContext context) throws IOException, InterruptedException {
             context.promote();
+        }
+    }
+
+    /** Publishes the dependency fix after the live release transaction has closed. */
+    record OpenFixPr() implements AgentCommand {
+        /**
+         * @param context current decision with a committed release
+         * @throws InterruptedException on cancellation
+         * Postcondition: the source fix outcome is recorded independently of promotion.
+         */
+        @Override public void execute(CommandContext context) throws InterruptedException {
+            context.openFixPr();
         }
     }
 

@@ -1,79 +1,89 @@
 # GuardPolicy live deployment demo
 
-The shop starts on lodash 4.17.20. [OSV lists 4.17.21 as the fix for GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm).
-The updater selects a published same-major version with no matching OSV advisories.
-The agent verifies the entire installed candidate inventory before promoting it.
-The standalone [demo app](demo-app/) includes the pinned manifest, lockfile, test, and Dependabot configuration.
+The shop starts on lodash 4.17.20. The updater picks a published same-major version with no matching OSV advisories and verifies the entire installed candidate before promoting it. The [standalone demo app](demo-app/) includes the pinned manifest, lockfile, test and Dependabot configuration. [OSV advisory GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm)
 
-## Set up GitHub and Smee
+## Configure the app repository and VM
 
-1. Create a GitHub repository for the shop. Publish everything inside `deploy/demo-app/` at its root, including `.github/dependabot.yml` and `package-lock.json`. For example, clone an empty private repository on your laptop, copy `deploy/demo-app/.` into it, then add, commit, and push those files from that separate repository.
-2. In the app repository settings, enable the dependency graph and Dependabot alerts. [GitHub's Dependabot settings guide](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts) covers availability and permissions.
-3. Open [Smee](https://smee.io/), choose **Start a new channel**, and keep the URL private. GitHub sends events to this endpoint over HTTPS, and `gp-smee` makes the outbound connection from the VM.
-4. Generate the secret using the VM commands below. In **Settings > Webhooks > Add webhook**, enter the Smee URL as the payload URL, select `application/json`, and paste the secret. Leave SSL verification enabled. Choose **Let me select individual events**, select **Dependabot alerts**, and make the webhook active. [GitHub webhook event reference](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert)
+Use `fromearth03/guardpolicy-demo-app` for the existing demo. For a fresh app repository, publish the contents of `deploy/demo-app/` at its root, including `.github/dependabot.yml` and `package-lock.json`. Enable the dependency graph and Dependabot alerts. Under **Settings > General > Pull Requests**, enable squash merging and, if available, **Allow auto-merge** so GitHub can wait for required checks. [Dependabot settings](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts), [GitHub auto-merge](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request)
 
-## Install on the VM
-
-Use the existing Docker Engine and Compose v2. The commands assume your login can already run Docker and the `gp-` names and the two loopback ports are available. Java, Node, and Python run in containers. From this GuardPolicy worktree on the laptop, transfer the kit after replacing `USER@VM_IP`.
+Create a fine-grained token for that app repository only. Grant **Contents**, **Pull requests** and **Webhooks** read and write access and **Metadata** read access. On the VM, enter the token at the hidden prompt. Preserve the existing webhook secret so GitHub can keep signing with it.
 
 ```bash
-tar --exclude=deploy/.local --exclude=node_modules --exclude=__pycache__ --exclude=core/build \
-  -czf /tmp/guardpolicy-demo.tgz core agent scripts/build-core.sh web deploy
-ssh USER@VM_IP 'mkdir -p "$HOME/guardpolicy-demo"'
-scp /tmp/guardpolicy-demo.tgz USER@VM_IP:guardpolicy-demo/
-```
-
-On the VM, replace `OWNER/REPO` and the Smee URL with your values. Preserve an existing secret when updating the kit.
-
-```bash
+mkdir -p ~/guardpolicy-demo
 cd ~/guardpolicy-demo
-tar -xzf guardpolicy-demo.tgz
 mkdir -p state/proxy secrets
 chmod 700 secrets
+umask 077
 if [ ! -s secrets/webhook-secret ]; then
-  (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > secrets/webhook-secret)
+  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > secrets/webhook-secret
 fi
-chmod 600 secrets/webhook-secret
-cat > .env <<EOF_ENV
+read -rsp 'GitHub token: ' gp_token
+printf '\n'
+if [ -n "$gp_token" ]; then
+  printf '%s\n' "$gp_token" > secrets/github-token
+fi
+unset gp_token
+chmod 600 secrets/webhook-secret secrets/github-token
+if [ ! -f .env ]; then
+  cat > .env <<EOF_ENV
 GP_ROOT=$PWD
-GP_REPO=OWNER/REPO
-SMEE_URL=https://smee.io/YOUR_CHANNEL
+GP_REPO=fromearth03/guardpolicy-demo-app
 GP_SCAN_INTERVAL=300
 GP_DELAY_FIRST_SCAN=1
+GP_AUTO_MERGE=1
 EOF_ENV
+fi
 chmod 600 .env
-
-docker compose version
-docker compose --env-file .env -f deploy/compose.yml build agent
-docker compose --env-file .env -f deploy/compose.yml build dashboard
-docker compose --env-file .env -f deploy/compose.yml build smee
-docker compose --env-file .env -f deploy/compose.yml up -d --no-build
-docker compose --env-file .env -f deploy/compose.yml logs --tail 50 agent smee
 ```
 
-Build the images before starting the demo. On a busy 1 GB VM, you can run the same three builds on an x86_64 laptop, transfer `docker save gp-agent:local gp-dashboard:local gp-smee:local` output into `~/guardpolicy-demo`, and use `docker load` there. The app itself is built on the VM from each release. Its Dockerfile copies the verified source, lockfile and npm install tree without running a build command in Docker. Docker's image downloads, daemon and builder use additional host resources. The capped demo containers total 368 MiB with both app colours running and 424 MiB (444,596,224 bytes) while the isolated 104 MiB test container replaces the idle colour. The active colour keeps serving during tests.
+For an existing installation, check that `GP_REPO` points to the app repository. Add or update `GP_AUTO_MERGE=1` in `.env` for the demo. Set it to `0` to open PRs for review. For token rotation, write to the existing file as above or recreate the agent after replacing the file. The running container reads the bind-mounted token from disk for every GitHub API request.
 
-Only `127.0.0.1:18080` and `127.0.0.1:8765` are published. The proxy and existing Python dashboard share the proxy's network namespace, so Python can keep its loopback listener. The agent webhook and both app colours stay on `gp-demo-net`. Neither the VM firewall nor the existing Caddy configuration needs a change.
+## Build and start the kit
 
-From your laptop, keep the tunnel open and visit the shop at `http://127.0.0.1:18080` and dashboard at `http://127.0.0.1:8765`.
+Docker Engine and Compose v2 run on the VM. From the GuardPolicy worktree, replace `USER@VM_IP` and transfer the same archive that CI uses.
+
+```bash
+bash deploy/bin/package-kit.sh /tmp/guardpolicy-demo.tgz
+ssh USER@VM_IP 'mkdir -p "$HOME/guardpolicy-demo"'
+scp /tmp/guardpolicy-demo.tgz USER@VM_IP:guardpolicy-demo/
+ssh -T USER@VM_IP 'bash -s' < deploy/bin/deploy-vm.sh
+```
+
+The installer builds `gp-agent` and `gp-dashboard`, starts the `tunnel` profile, and checks the shop and the webhook listener. On a busy 1 GB VM you can build the agent and dashboard images on an x86_64 laptop, load them on the VM, then start the Compose services with `--profile tunnel up -d --no-build proxy agent tunnel dashboard`. Docker's daemon, image downloads and builder use additional host resources. With the tunnel, the steady container limits total 372 MiB. During verification, the 104 MiB test container replaces the 48 MiB idle app colour, for a total of 428 MiB (448,790,528 bytes). Run one webhook relay profile at a time.
+
+Only `127.0.0.1:18080` and `127.0.0.1:8765` are published. The agent webhook, Cloudflare metrics and both app colours stay on `gp-demo-net`. Use SSH forwarding to view the shop and dashboard.
 
 ```bash
 ssh -N -L 18080:127.0.0.1:18080 -L 8765:127.0.0.1:8765 USER@VM_IP
 ```
 
-## Trigger promotion or rollback
+## Set up webhook delivery
 
-The first scheduled scan starts after one interval, so capture the baseline first. A new or reopened Dependabot alert can start the scan immediately. If GitHub created the alert before the webhook was configured, reopen it in the GitHub UI. To demonstrate immediately with a signed synthetic alert, run the following on the VM from `~/guardpolicy-demo`. OSV and npm verification still use live feeds.
+From `~/guardpolicy-demo` on the VM, find the `https://<host>.trycloudflare.com` URL in the tunnel logs.
+
+```bash
+docker compose --env-file .env -f deploy/compose.yml --profile tunnel logs --tail 50 tunnel
+```
+
+In the app repository, edit the existing webhook or create one under **Settings > Webhooks**. Set the payload URL to `https://<host>.trycloudflare.com/webhook/github`, the content type to `application/json`, and SSL verification to enabled. Use the same secret as `secrets/webhook-secret`. Select **Dependabot alerts** and keep the hook active. If there are multiple active hooks for that event, put the desired hook's numeric ID in `GP_WEBHOOK_ID` in `.env` and recreate the agent. [GitHub webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert)
+
+On startup and after a tunnel hostname change, the agent reads `http://gp-tunnel:2000/quicktunnel` and updates the hook URL, JSON content type and SSL verification. It leaves the webhook secret and event selection intact. Errors use bounded backoff. The agent log reports successful URL changes. GitHub's **Recent Deliveries** shows the resulting webhook responses. [Webhook configuration API](https://docs.github.com/en/rest/repos/webhooks#update-a-webhook-configuration-for-a-repository), [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+
+Smee is available through the optional `smee` profile. To try it, set `GP_HOOK_SYNC=0` and `SMEE_URL` in `.env`, stop the tunnel, build Smee, start with `--profile smee up -d --no-build proxy agent smee dashboard`, and point the GitHub hook at the Smee channel. GitHub signs the original bytes. Smee can reserialize JSON, so the agent's HMAC check returns HTTP 403 when those bytes change. The quick tunnel forwards the original bytes.
+
+## Verify promotion and source publishing
+
+A new or reopened Dependabot alert starts a scan immediately. Reopen an existing alert if GitHub created it before the hook was configured. If the old kit already promoted a patched release, use the manual rollback below to restore the vulnerable baseline before demonstrating a fresh promotion. For a synthetic trigger, run this from `~/guardpolicy-demo`. The app still uses live OSV and npm during verification.
 
 ```bash
 curl -fsS http://127.0.0.1:18080/health
-
 docker compose --env-file .env -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
-
 docker compose --env-file .env -f deploy/compose.yml logs -f agent
 ```
 
-Check the decision log under `state/reports/`, the dashboard Maintenance page, and the endpoint below for the live release and installed versions. A scheduled scan provides the same verification path if the webhook is missed.
+After successful promotion, `open_fix_pr` sends the two promoted npm files to a `guardpolicy/fix-<package>-<version>` branch and opens a PR against the app repository's default branch. The PR records alert and advisory IDs, version changes, cleared advisories, npm test, health and rescan results, and the release ID. An existing PR for the same change is reused. A patch already present on the default branch is skipped. If the source manifests have diverged, the agent records the failure and leaves the source files untouched.
+
+With `GP_AUTO_MERGE=1`, the agent tries to squash-merge when GitHub computes mergeability. If required checks are still pending and the app repository supports auto-merge, GitHub can complete the queued squash merge. The decision log under `state/reports/` and the dashboard **Remediation > Source fix** step record the PR link and the state at decision time. A failed source write leaves the verified live release active.
 
 ```bash
 docker compose --env-file .env -f deploy/compose.yml exec -T agent deploy/bin/status.sh
@@ -81,49 +91,67 @@ curl -fsS http://127.0.0.1:18080/health
 curl -fsS http://127.0.0.1:8765/api/release
 ```
 
-For automatic rollback, use a fresh baseline and create the one-use marker before triggering the alert. The candidate passes direct health, then the proxy returns a real HTTP 503 for `/health` after switching. The Java decision records `rolled_back`, and the baseline handles traffic again. The marker is consumed at the switch. If you already promoted, run the manual rollback below and restart `gp-agent` to clear its delivery deduplication before repeating the signed demo.
+## Demonstrate automatic rollback
+
+Start with the vulnerable baseline active. If the last release was already promoted, run the manual rollback command below while the agent is idle. Restart the agent to clear synthetic delivery deduplication, then run:
 
 ```bash
+cd ~/guardpolicy-demo
+compose=(docker compose --env-file .env -f deploy/compose.yml)
+"${compose[@]}" restart agent
 touch state/fail-next-health
-docker compose --env-file .env -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
+(
+  for ((attempt = 0; attempt < 15; attempt++)); do
+    if "${compose[@]}" exec -T agent python3 deploy/bin/send-demo-alert.py; then
+      exit 0
+    fi
+    sleep 2
+  done
+  exit 1
+)
 ```
 
-To manually restore the previous release, run this while the agent is idle. It takes the release lock and checks health before updating the committed pointer. The scheduler can retry an eligible update after a rollback.
+The marker is consumed at the next switch. In `deploy/bin/control.py`, `fail_health` makes nginx return HTTP 503 from `/health` after the candidate has passed preflight and begun serving. The agent restores the baseline and logs a `rolled_back` decision. Source publishing is skipped. Check the decision and shop health before the scheduled scan retries.
+
+For a manual rollback while the agent is idle, run:
 
 ```bash
 docker compose --env-file .env -f deploy/compose.yml exec -T agent deploy/bin/rollback.sh
 ```
 
+## Enable GitHub Actions deployment
+
+In the **GuardPolicy repository**, add these repository secrets under **Settings > Secrets and variables > Actions**:
+
+| Secret | Value |
+| --- | --- |
+| `VM_HOST` | VM IP address or DNS name on SSH port 22 |
+| `VM_USER` | VM login with Docker access and write access to `~/guardpolicy-demo` |
+| `VM_SSH_KEY` | Private key whose public key is authorized for that login |
+| `VM_KNOWN_HOSTS` | OpenSSH known-hosts entry for `VM_HOST`, verified against the VM host key through a trusted channel |
+
+Set up the VM's `.env` and secret files before the first workflow run. Push the workflow to `develop` to deploy. For **Actions > Deploy GuardPolicy VM > Run workflow**, the workflow file must also exist on the repository's default branch. The workflow pins the SSH host key, uploads the kit, preserves `.env`, `secrets/` and `state/`, and fails if the shop and the Java webhook listener do not become ready. [Manually running a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
 ## Release files and security boundary
 
-`state/releases/versions/` holds the baseline and candidates. Each release has `npm/` source and lockfiles plus `scan/bom.json`. `state/releases/active` uses the existing release-store layout. The Python session holds the release lock. Java runs the seven operator-defined steps in `deploy/hook.json` using argument arrays, separate time limits, and bounded stdout/stderr captured in the decision. The agent tests npm in a disposable networkless container without the Docker socket. The idle container is removed before the test to free memory, and its release files and image are kept. The agent then builds and starts the idle colour, checks it directly, rescans, swaps the proxy's route atomically, reloads nginx and validates the release identity through the proxy. Only then is the active pointer updated. Startup reconciles an interrupted switch against the committed pointer. Images and release files are retained so a prior colour can be recreated.
+`state/releases/versions/` holds the baseline and candidates. Each release contains `npm/` and `scan/bom.json`. The Python session holds the release lock while Java runs the deployment checks from `deploy/hook.json`. npm tests run in a disposable networkless container without the Docker socket. The active colour serves traffic during testing. The agent starts the idle colour, checks it directly, rescans, swaps the proxy route and verifies the release through nginx before updating the active pointer. Startup reconciles an interrupted switch against the committed pointer. The separate source publishing command runs after the release transaction closes.
 
-**The Docker socket makes `gp-agent` root-equivalent on the VM.** The image configures only the fixed `deploy/bin/` commands and uses the trusted shop source packaged with the kit. Keep control of the kit, its dependencies, and access to Docker. The test container isolates the app's test code, while the npm installer and Docker client still run in the privileged agent. Keep the webhook secret and private Smee URL protected. Smee relays payloads through a third party and reserializes JSON. If the bytes differ and the signature fails, the agent rejects that delivery and the scheduled scan still runs. The webhook secret is mounted read-only from its mode-600 file. Loopback avoids public access, though other users on the VM can connect to those ports. An nginx reload is graceful, so a failed candidate may briefly receive requests before rollback. History and Docker images accumulate on disk until you remove them.
+**The Docker socket makes `gp-agent` root-equivalent on the VM.** The image runs trusted shop source shipped in the kit and fixed deployment commands. The webhook secret and GitHub token are mounted read-only. The agent sends the token in GitHub API request headers and keeps it out of decision logs. An nginx reload is graceful, so a failed candidate can briefly receive requests before rollback.
 
 ## Local proof and teardown
 
-Run these from the worktree root. The proof uses a local Smee-compatible event relay, the real Smee client, live OSV and npm, and fresh state for each scenario. It checks the dashboard as well as proxy routing. Evidence goes in `deploy/evidence/`.
+From the worktree root, run `bash deploy/local/proof.sh` against a free `gp-` Docker namespace. It builds the local images and exercises live OSV, npm, promotion and rollback through a local Smee-compatible relay. It writes evidence to `deploy/evidence/`. The fake GitHub HTTP server in `tests/test_github_automation.py` covers PR and hook operations without VM credentials.
 
-```bash
-mkdir -p deploy/.local/docker
-export DOCKER_CONFIG="$PWD/deploy/.local/docker"
-export GP_ROOT="$PWD/deploy/.local/build" GP_REPO=guardpolicy/demo-shop SMEE_URL=http://127.0.0.1:3001
-docker compose --env-file .env -f deploy/compose.yml build
-bash deploy/local/proof.sh
-```
-
-On the VM, remove the app containers carrying the demo ownership label, then the named Compose services, the network and the demo images. Export anything you want to keep before deleting the deployment directory. Remove the webhook in GitHub to stop delivery to Smee. Docker's shared base images and build cache, and all existing services, stay available.
+To tear down the VM demo, first remove its app repository webhook. Export evidence you want to retain, then remove the named Compose services, their network and the demo images.
 
 ```bash
 cd ~/guardpolicy-demo
 bash deploy/bin/teardown.sh --images
-cd ~
-rm -rf -- "$HOME/guardpolicy-demo"
 ```
 
 ## Expose the shop later
 
-Once a patched release is healthy, point a DNS A record for the shop at the VM. With the Caddy owner's approval, add a site block to the existing Caddy setup and use its normal validation and reload procedure. Caddy on the host can reach `127.0.0.1:18080` directly. Keep the dashboard on the SSH tunnel and the webhook on Smee. Use a patched baseline before exposing the shop, since a rollback can restore the vulnerable baseline.
+Once a patched release is healthy, point a DNS A record at the VM. With the Caddy owner's approval, add a site block to the existing Caddy configuration and use its normal validation and reload procedure. Caddy can reach the shop through `127.0.0.1:18080`. Keep the dashboard on the SSH tunnel and GitHub delivery on the quick tunnel. Use a patched baseline before exposing the shop so a rollback restores a patched version.
 
 ```caddyfile
 shop.example.com {

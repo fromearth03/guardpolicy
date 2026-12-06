@@ -495,8 +495,9 @@ How the data is executed:
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
    removed unless the dependency is affected, a patch exists and the scan is complete;
    `deploy_patch` is removed unless tests, health, verification and scan evidence are all
-   true and neither `block_deployment`, `isolate` nor `rollback` is present; `rollback` is
-   removed if no candidate is deployed. Each removal adds a reason to `suppressed`.
+   true and no blocking action takes priority. `open_fix_pr` requires `deploy_patch` in
+   the same evaluation. `rollback` is removed if no candidate is deployed. Each
+   removal adds a reason to `suppressed`.
 4. `CommandContext.execute` (`CommandContext.java:61`) maps each remaining action to an
    `AgentCommand` through `AgentCommand.from` and calls `execute`. The sealed command
    interface lists every possible command, so adding an action without a command fails
@@ -504,7 +505,11 @@ How the data is executed:
 5. The release commands run the staging, verification, promotion and rollback described in
    `docs/architecture.md`. Verification evidence (tests, preflight, rescan) is fed back
    into the policy through a second `evaluate` call, so the policy decides whether the
-   candidate may be promoted (`CommandContext.java:103` onward).
+   candidate may be promoted. Rule 07 also selects `open_fix_pr`. After the healthy
+   candidate becomes active and the release transaction closes, `OpenFixPr` calls
+   the fixed `source_fix` hook with verification evidence on standard input. The
+   command records the PR number, URL and merge state in `Decision.SourceFix`. A
+   GitHub failure leaves the live decision in `promoted` status.
 
 Why it satisfies the concept: the rules are values that the program builds, validates
 (schema, types, ranges, size limits) and interprets. The safety invariants are enforced in

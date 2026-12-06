@@ -14,10 +14,11 @@ import java.util.List;
  * @param paths dependency path evidence for findings, empty paths indicate no known chain
  * @param activeRelease last confirmed active release, or null
  * @param deployHooks live command outcomes in execution order
+ * @param sourceFix source pull request outcome, or null when the action did not run
  */
 public record Decision(String project, ScanEvent.Source source, String timestamp, String status,
                        List<String> matchedRules, List<String> actions, List<String> suppressed,
-                       List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks) {
+                       List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks, SourceFix sourceFix) {
     /**
      * Takes immutable copies of decision evidence.
      * @param project watched project path
@@ -30,6 +31,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param paths finding and path pairs
      * @param activeRelease confirmed active release, or null
      * @param deployHooks live command outcomes in execution order
+     * @param sourceFix source pull request outcome, or null
      * @throws NullPointerException if any list or its element is null
      * Postcondition: later input edits cannot change the decision.
      */
@@ -57,7 +59,27 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
                     List<FindingPath> paths, String activeRelease) {
-        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of());
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of(), null);
+    }
+
+    /**
+     * Captures a decision with deployment hooks only.
+     * @param project watched project path
+     * @param source triggering source
+     * @param timestamp decision time
+     * @param status outcome
+     * @param matchedRules matching rules
+     * @param actions executed actions
+     * @param suppressed skipped actions and diagnostics
+     * @param paths finding and path pairs
+     * @param activeRelease confirmed active release, or null
+     * @param deployHooks live command outcomes
+     * Postcondition: the decision has no source fix outcome.
+     */
+    public Decision(String project, ScanEvent.Source source, String timestamp, String status,
+                    List<String> matchedRules, List<String> actions, List<String> suppressed,
+                    List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks) {
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, deployHooks, null);
     }
 
     /**
@@ -92,6 +114,15 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param output bounded combined stdout and stderr
      */
     public record HookResult(String step, String status, String output) { }
+
+    /**
+     * Source fix result at decision time.
+     * @param status publishing outcome or merge state
+     * @param number pull request number, or null before a pull request exists
+     * @param url pull request URL, or null before a pull request exists
+     * @param message summary of the outcome
+     */
+    public record SourceFix(String status, Long number, String url, String message) { }
 
     /**
      * Evidence for one dependency and advisory pair. Thread safety argument: the path is

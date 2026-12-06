@@ -5,16 +5,20 @@ cd "$(dirname "$0")/../.."
 mkdir -p deploy/.local/docker deploy/evidence
 export DOCKER_CONFIG=${DOCKER_CONFIG:-"$PWD/deploy/.local/docker"}
 export GP_REPO=guardpolicy/demo-shop SMEE_URL=http://127.0.0.1:3001 GP_SCAN_INTERVAL=3600 GP_DELAY_FIRST_SCAN=1
+export GP_HOOK_SYNC=0
 export GP_ROOT
 GP_ROOT=$(mktemp -d "$PWD/deploy/.local/proof-XXXXXX")
 mkdir -p "$GP_ROOT/state/proxy" "$GP_ROOT/secrets"
 (umask 077; od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$GP_ROOT/secrets/webhook-secret")
-compose=(docker compose -f deploy/compose.yml -f deploy/local/compose.yml)
+compose=(docker compose -f deploy/compose.yml -f deploy/local/compose.yml --profile smee)
 
 if [[ -n $(docker ps -a --filter 'name=^/gp-' -q) ]]; then
     echo 'A gp- deployment is already present. Run the proof on a free demo namespace.' >&2
     exit 1
 fi
+for image in agent dashboard smee; do
+    "${compose[@]}" build "$image"
+done
 
 run_case() (
     set -euo pipefail
@@ -22,6 +26,7 @@ run_case() (
     export GP_ROOT="$GP_ROOT/$scenario"
     mkdir -p "$GP_ROOT/state/proxy" "$GP_ROOT/secrets"
     install -m 600 "$(dirname "$GP_ROOT")/secrets/webhook-secret" "$GP_ROOT/secrets/webhook-secret"
+    install -m 600 /dev/null "$GP_ROOT/secrets/github-token"
     cleanup() {
         local result=$?
         if [[ $result != 0 ]]; then
@@ -31,7 +36,7 @@ run_case() (
         return "$result"
     }
     trap cleanup EXIT
-    "${compose[@]}" up -d --no-build
+    "${compose[@]}" up -d --no-build proxy agent dashboard smee
     echo "Scenario $scenario at $(date -u +%FT%TZ)"
 
     local ready=0
