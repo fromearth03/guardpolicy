@@ -1,0 +1,69 @@
+# GuardPolicy bug log
+
+## Deep policy input crashed the Java CLI
+
+- Symptom. A single rule with 10,000 unary `NOT` operators stopped the interpreter
+  with a stack overflow. The CLI exited with code 1.
+- Reproduction. Write
+  `'RULE "deep" WHEN ' + 'NOT ' * 10000 + 'affected == true THEN alert;'`
+  to a policy file using Python. Run
+  `java -ea -cp 'core/build/classes:core/lib/*' security.PolicyCli POLICY_FILE`
+  with `[]` on stdin. The original stderr began with:
+
+  ```text
+  Exception in thread "main" java.lang.StackOverflowError
+      at org.antlr.v4.runtime.atn.LexerATNSimulator.accept(LexerATNSimulator.java:366)
+      at org.antlr.v4.runtime.atn.LexerATNSimulator.failOrAccept(LexerATNSimulator.java:299)
+  ```
+
+- Localization. The stack trace pointed to ANTLR's recursive parsing path during
+  tokenization. `Policy.checkRep()` had not run because the parser had not built a
+  policy. The regression checks the diagnostic with Java assertions enabled.
+- Root cause and fix. ANTLR accepted unbounded recursive unary expressions before
+  constructing the AST. The engine now checks the token and nesting limits for
+  each rule before parsing it. An oversized rule produces a diagnostic, and later
+  rules can still compile in recovery mode.
+- Regression. `EngineRecoveryTest.nestingBoundaryAndStackOverflowRegression`.
+
+## A null EPSS score aborted the advisory scan
+
+- Symptom. A valid OSV match vanished from the report when enrichment tried to parse
+  an EPSS row with a JSON null score.
+- Reproduction. Mock `agent.feeds.fetch_json` with a matching OSV batch and advisory,
+  followed by `{"status":"OK","data":[{"cve":"CVE-2024-1234","epss":null}]}`.
+  Call `Feeds().scan(inventory)` on an inventory that triggers that match. The exact
+  exception was:
+
+  ```text
+    probability=float(row['epss'])
+  TypeError: float() argument must be a string or a real number, not 'NoneType'
+  ```
+
+- Localization. The Python traceback isolated the conversion in the optional
+  enrichment block, before a Java telemetry or ADT assertion could run. The
+  regression asserts that the OSV match and enrichment diagnostic both survive.
+- Root cause and fix. `float(None)` raised `TypeError`, which escaped the handler
+  for optional EPSS errors. The handler now records it as an enrichment error and
+  leaves the unavailable score unknown.
+- Regression. `FeedTests.test_null_epss_preserves_osv_findings_and_discloses_enrichment_error`.
+
+## Stray text discarded a completed rule in recovery mode
+
+- Symptom. The first implementation of rule recovery dropped a valid rule when
+  stray text followed its terminating semicolon.
+- Reproduction. Run
+  `bash scripts/test-core.sh --details summary` with
+  `RULE "valid" WHEN affected == true THEN alert; stray RULE "later" WHEN affected == true THEN alert;`
+  as the test input. The runtime JUnit assertion reported:
+
+  ```text
+  org.opentest4j.AssertionFailedError: expected: <[valid, later]> but was: <[later]>
+  ```
+
+- Localization. The match-list assertion showed exactly which rule was lost.
+  `Policy.checkRep()` still passed because the one retained rule was structurally valid.
+- Root cause and fix. Recovery ended fragments only at the next `RULE` token. The
+  previous rule's parse therefore included the intervening junk. Recovery now
+  ends a fragment at the first rule terminator or the next `RULE`, whichever comes
+  first. Stray text gets its own diagnostic.
+- Regression. `EngineRecoveryTest.validRulesEitherSideOfStrayTokensAreRetained`.
