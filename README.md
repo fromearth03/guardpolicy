@@ -66,6 +66,8 @@ with `dashboard --release-report RELEASE_STORE/release-result.json`. Hook comman
 The application deployment service must consume the pointer or provide its restart
 and readiness logic as a hook.
 
+[Architecture](docs/architecture.md) · [Verification results](docs/verification.md)
+
 ## Research
 
 The [C/C++ training instructions](training/README.md) describe the lightweight

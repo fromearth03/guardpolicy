@@ -1,0 +1,14 @@
+{
+  "primevul_train_paired.jsonl": {
+    "url": "https://huggingface.co/datasets/db-d2/primevul-codebert-embeddings/resolve/8e3e72a59eb8c60d809a3ebd6f5096a70d76b673/raw/primevul_train_paired.jsonl",
+    "sha256": "1b2853c09ac10b5b60d8e995cbf4461b65414dcf90e0cc5086b788caeae1aaaa"
+  },
+  "primevul_valid.jsonl": {
+    "url": "https://huggingface.co/datasets/db-d2/primevul-codebert-embeddings/resolve/8e3e72a59eb8c60d809a3ebd6f5096a70d76b673/raw/primevul_valid.jsonl",
+    "sha256": "7f0b4d05b063c20d5cf57478128538b8c0c36354e8def7f2d4febe6773b9dc7c"
+  },
+  "primevul_test.jsonl": {
+    "url": "https://huggingface.co/datasets/db-d2/primevul-codebert-embeddings/resolve/8e3e72a59eb8c60d809a3ebd6f5096a70d76b673/raw/primevul_test.jsonl",
+    "sha256": "c9dcab5ee897da36eccf0dbb3b510de2dab66a7dec681af29a7a28c8a53331c4"
+  }
+}

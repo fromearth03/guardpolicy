@@ -1,0 +1,24 @@
+{
+  "model": "binary bag of tokens with logistic regression",
+  "train_split": "primevul_train_paired.jsonl",
+  "test_split": "primevul_test.jsonl",
+  "train_functions": 7574,
+  "heldout_functions": 24788,
+  "precision": 0.0513595166163142,
+  "recall": 0.12386156648451731,
+  "f1": 0.07261078483715963,
+  "average_precision": 0.03279942799438204,
+  "confusion_matrix": [
+    [
+      22983,
+      1256
+    ],
+    [
+      481,
+      68
+    ]
+  ],
+  "threshold": 0.8275133712369717,
+  "validation_functions": 23948,
+  "validation_split": "primevul_valid.jsonl"
+}

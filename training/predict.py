@@ -40,7 +40,7 @@ def main():
         if not 1 <= start <= end <= len(lines):
             raise ValueError('Invalid function span')
         probability, offset = score(lines[start-1:end], weights, artifact['intercept'])
-        if probability >= 0.5:
+        if probability >= artifact.get('threshold', 0.5):
             findings.append({'file': relative.as_posix(), 'line': start + offset, 'confidence': probability})
     result = {'language': 'c-cpp', 'model': 'guardpolicy-token-baseline', 'findings': findings}
     args.out.write_text(json.dumps(result, indent=2), encoding='utf-8')
