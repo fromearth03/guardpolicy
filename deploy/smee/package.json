@@ -1,0 +1,6 @@
+{
+  "name": "guardpolicy-smee-forwarder",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": { "smee-client": "5.0.0" }
+}

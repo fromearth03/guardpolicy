@@ -24,7 +24,7 @@ class AgentInvariantTest {
     private final Engine.ParseResult policy = Engine.parseRecovering("RULE \"log\" WHEN affected == true THEN alert;");
 
     @Test void commandContextDetectsCorruptStatusBeforeReturningASnapshot() throws Exception {
-        var context = new CommandContext(observation(), policy, request -> observation(), null, false);
+        var context = new CommandContext(observation(), policy, request -> observation(), null, false, null);
         assertTrue(context.promotedScan().isEmpty());
         field(CommandContext.class, "status").set(context, "unknown status");
         assertThrows(AssertionError.class, context::promotedScan);
@@ -61,7 +61,7 @@ class AgentInvariantTest {
 
     private ProjectAgentWorker worker() throws Exception {
         return new ProjectAgentWorker(project, new AdvisoryRegistry(), new DecisionLog(project.resolve("log.json")),
-            policy, request -> observation(), null, false);
+            policy, request -> observation(), null, false, null);
     }
 
     private ScanEvent observation() {

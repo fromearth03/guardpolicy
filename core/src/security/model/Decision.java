@@ -13,10 +13,11 @@ import java.util.List;
  * @param suppressed skipped actions and diagnostics
  * @param paths dependency path evidence for findings, empty paths indicate no known chain
  * @param activeRelease last confirmed active release, or null
+ * @param deployHooks live command outcomes in execution order
  */
 public record Decision(String project, ScanEvent.Source source, String timestamp, String status,
                        List<String> matchedRules, List<String> actions, List<String> suppressed,
-                       List<FindingPath> paths, String activeRelease) {
+                       List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks) {
     /**
      * Takes immutable copies of decision evidence.
      * @param project watched project path
@@ -28,6 +29,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param suppressed skipped actions and diagnostics
      * @param paths finding and path pairs
      * @param activeRelease confirmed active release, or null
+     * @param deployHooks live command outcomes in execution order
      * @throws NullPointerException if any list or its element is null
      * Postcondition: later input edits cannot change the decision.
      */
@@ -36,6 +38,26 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
         actions = List.copyOf(actions);
         suppressed = List.copyOf(suppressed);
         paths = List.copyOf(paths);
+        deployHooks = List.copyOf(deployHooks);
+    }
+
+    /**
+     * Captures a decision with no live deployment commands.
+     * @param project watched project path
+     * @param source triggering source
+     * @param timestamp decision time
+     * @param status outcome
+     * @param matchedRules matching rules
+     * @param actions executed actions
+     * @param suppressed skipped actions and diagnostics
+     * @param paths finding and path pairs
+     * @param activeRelease confirmed active release, or null
+     * Postcondition: the decision has an empty live hook history.
+     */
+    public Decision(String project, ScanEvent.Source source, String timestamp, String status,
+                    List<String> matchedRules, List<String> actions, List<String> suppressed,
+                    List<FindingPath> paths, String activeRelease) {
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of());
     }
 
     /**
@@ -62,6 +84,14 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * Postcondition: the decision is unchanged.
      */
     @Override public List<FindingPath> paths() { return List.copyOf(paths); }
+
+    /**
+     * Captured result of one live deployment command.
+     * @param step configured step name
+     * @param status passed, failed, or timed_out
+     * @param output bounded combined stdout and stderr
+     */
+    public record HookResult(String step, String status, String output) { }
 
     /**
      * Evidence for one dependency and advisory pair. Thread safety argument: the path is

@@ -1,0 +1,6 @@
+**
+!agent/
+!agent/**
+!web/
+!web/**
+**/__pycache__

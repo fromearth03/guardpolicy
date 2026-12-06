@@ -34,21 +34,25 @@ public final class AgentMain {
         if (args.length == 0 || args[0].equals("--help")) {
             System.out.println("Usage: security.AgentMain run --project DIR [--project DIR] "
                 + "[--interval-seconds N] [--once] [--sandbox] [--exposed] [--policy FILE] [--log FILE] "
-                + "[--webhook OWNER/REPO DIR] [--webhook-port N]");
+                + "[--webhook OWNER/REPO DIR] [--webhook-port N] [--webhook-bind ADDRESS] "
+                + "[--webhook-secret-file FILE] [--deploy-hook FILE] [--delay-first-scan]");
             return args.length == 0 ? 2 : 0;
         }
         if (!args[0].equals("run")) throw new IllegalArgumentException("Expected the run command");
         var options = Options.parse(Arrays.asList(args).subList(1, args.length).iterator());
         Path root = Path.of("").toAbsolutePath();
         var policy = Engine.parseRecovering(Files.readString(options.policy));
-        var tools = new PythonTools(root, options.sandbox ? Set.copyOf(options.projects) : Set.of());
-        byte[] secret = System.getenv().getOrDefault("GUARDPOLICY_WEBHOOK_SECRET", "").getBytes(StandardCharsets.UTF_8);
+        var deployHook = options.deployHook == null ? null : DeployHook.load(options.deployHook);
+        var tools = new PythonTools(root, options.sandbox ? Set.copyOf(options.projects) : Set.of(), deployHook != null);
+        String secretText = options.secretFile == null ? System.getenv().getOrDefault("GUARDPOLICY_WEBHOOK_SECRET", "")
+            : Files.readString(options.secretFile).stripTrailing();
+        byte[] secret = secretText.getBytes(StandardCharsets.UTF_8);
         if (!options.webhooks.isEmpty() && secret.length < 32)
-            throw new IllegalArgumentException("Set GUARDPOLICY_WEBHOOK_SECRET to at least 32 bytes");
+            throw new IllegalArgumentException("Set a webhook secret of at least 32 bytes using the secret file or environment");
         try (var supervisor = new AgentSupervisor(options.projects, policy, tools,
-                 options.sandbox ? tools : null, options.exposed, options.log);
+                 options.sandbox ? tools : null, options.exposed, options.log, deployHook);
              var webhook = options.webhooks.isEmpty() ? null
-                 : new WebhookServer(options.port, secret, options.webhooks, supervisor)) {
+                 : new WebhookServer(options.bind, options.port, secret, options.webhooks, supervisor)) {
             System.out.println("Decision log " + options.log.toAbsolutePath());
             if (options.once) {
                 var scans = options.projects.stream().map(supervisor::scanNow).toList();
@@ -61,7 +65,7 @@ public final class AgentMain {
                 return exit;
             }
             if (webhook != null)
-                System.out.println("Webhook listening at http://127.0.0.1:" + webhook.port() + "/webhook/github");
+                System.out.println("Webhook listening at http://" + options.bind + ":" + webhook.port() + "/webhook/github");
             var shutdown = new CountDownLatch(1);
             var hook = new Thread(() -> {
                 if (webhook != null) webhook.close();
@@ -70,7 +74,8 @@ public final class AgentMain {
             }, "guardpolicy-shutdown");
             Runtime.getRuntime().addShutdownHook(hook);
             try {
-                supervisor.startSchedule(Duration.ofSeconds(options.interval));
+                var interval = Duration.ofSeconds(options.interval);
+                supervisor.startSchedule(interval, options.delayFirstScan ? interval : Duration.ZERO);
                 shutdown.await();
             } finally {
                 try { Runtime.getRuntime().removeShutdownHook(hook); }
@@ -87,6 +92,10 @@ public final class AgentMain {
         private Path log = Path.of("data", "agent-events-" + UUID.randomUUID() + ".json");
         private int interval = 300;
         private int port = 8766;
+        private String bind = "127.0.0.1";
+        private Path secretFile;
+        private Path deployHook;
+        private boolean delayFirstScan;
         private boolean once;
         private boolean sandbox;
         private boolean exposed;
@@ -104,6 +113,10 @@ public final class AgentMain {
                     case "--log" -> result.log = Path.of(next(args, flag));
                     case "--interval-seconds" -> result.interval = Integer.parseInt(next(args, flag));
                     case "--webhook-port" -> result.port = Integer.parseInt(next(args, flag));
+                    case "--webhook-bind" -> result.bind = next(args, flag);
+                    case "--webhook-secret-file" -> result.secretFile = Path.of(next(args, flag));
+                    case "--deploy-hook" -> result.deployHook = Path.of(next(args, flag));
+                    case "--delay-first-scan" -> result.delayFirstScan = true;
                     case "--once" -> result.once = true;
                     case "--sandbox" -> result.sandbox = true;
                     case "--exposed" -> result.exposed = true;
@@ -119,6 +132,8 @@ public final class AgentMain {
             if (result.projects.isEmpty() || result.interval < 1 || result.port < 0 || result.port > 65535
                     || !result.projects.containsAll(result.webhooks.values()) || (result.once && !result.webhooks.isEmpty()))
                 throw new IllegalArgumentException("Specify a project, positive interval and valid webhook mappings for watch mode");
+            if (result.deployHook != null && (!result.sandbox || result.projects.size() != 1))
+                throw new IllegalArgumentException("Live deployment requires exactly one opted-in sandbox project");
             return result;
         }
 

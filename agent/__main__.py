@@ -28,6 +28,7 @@ def cli():
             command.add_argument('--gate', action='store_true', help='Fail on findings or incomplete inventory')
             command.add_argument('--raw-json', action='store_true', help='Emit scanner evidence for the Java agent')
             command.add_argument('--sandbox', action='store_true', help='Scan the active sandbox with --raw-json')
+            command.add_argument('--publish-live-report', action='store_true', help=argparse.SUPPRESS)
         else:
             command.add_argument('--interval', type=int, default=300)
             command.add_argument('--sandbox', action='store_true', help='Check and update a configured demo release store')
@@ -55,6 +56,7 @@ def cli():
     session.add_argument('store', type=Path)
     session.add_argument('candidate')
     session.add_argument('baseline')
+    session.add_argument('--external-checks', action='store_true', help=argparse.SUPPRESS)
     listener = commands.add_parser('listen', help='Receive Dependabot webhooks for one configured repository')
     listener.add_argument('repository', help='GitHub owner/repository')
     listener.add_argument('target', type=Path, help='Project directory, or release store with --sandbox')
@@ -102,10 +104,10 @@ def cli():
             print(json.dumps(stage_sandbox(args.store, args.baseline, json.load(sys.stdin))))
         elif args.command == 'release-session':
             from .java_tools import release_session
-            release_session(args.store, args.candidate, args.baseline)
+            release_session(args.store, args.candidate, args.baseline, external_checks=args.external_checks)
         elif args.command == 'scan' and args.raw_json:
             from .java_tools import raw_scan
-            result = raw_scan(args.project, args.sandbox)
+            result = raw_scan(args.project, args.sandbox, publish_live_report=args.publish_live_report)
             print(json.dumps(result, allow_nan=False))
             return 1 if args.gate and result['status'] != 'clean' else 0
         elif args.command == 'scan' and args.sandbox:

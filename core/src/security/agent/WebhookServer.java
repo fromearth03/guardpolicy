@@ -15,7 +15,7 @@ import javax.crypto.spec.SecretKeySpec;
 import security.model.WebhookAlert;
 
 /**
- * Loopback Dependabot webhook transport. Thread safety argument: configuration is immutable,
+ * Dependabot webhook transport. Thread safety argument: configuration is immutable,
  * a new Mac is used per request, and delivery deduplication and enqueue are synchronized.
  */
 public final class WebhookServer implements AutoCloseable {
@@ -46,15 +46,31 @@ public final class WebhookServer implements AutoCloseable {
      */
     public WebhookServer(int port, byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor)
             throws IOException {
+        this("127.0.0.1", port, secret, repositories, supervisor);
+    }
+
+    /**
+     * Binds the listener on the operator's selected interface.
+     * @param address local bind address
+     * @param port valid TCP port, or zero for a transient port
+     * @param secret shared secret of at least 32 bytes
+     * @param repositories lowercase repository names mapped to watched paths
+     * @param supervisor running agent supervisor
+     * @throws IOException if the socket cannot be bound
+     * @throws IllegalArgumentException if the secret is too short or no repositories are configured
+     * Postcondition: signature-verified deliveries may enqueue scans.
+     */
+    public WebhookServer(String address, int port, byte[] secret, Map<String, Path> repositories,
+                         AgentSupervisor supervisor) throws IOException {
         dispatcher = new Dispatcher(secret, repositories, supervisor);
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
+        server = HttpServer.create(new InetSocketAddress(address, port), 16);
         server.createContext("/webhook/github", this::receive);
         server.setExecutor(threads);
         server.start();
     }
 
     /**
-     * Returns the port the loopback listener is bound to.
+     * Returns the port the listener is bound to.
      * @return bound TCP port
      * Postcondition: the server state is unchanged.
      */

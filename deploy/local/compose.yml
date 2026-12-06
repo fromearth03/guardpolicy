@@ -1,0 +1,5 @@
+services:
+  smee:
+    volumes:
+      - ./local/relay.cjs:/opt/smee/relay.cjs:ro
+    entrypoint: ['sh', '-ec', 'node /opt/smee/relay.cjs & exec /opt/smee/node_modules/.bin/smee "$@"', 'smee']

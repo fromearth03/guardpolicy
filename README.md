@@ -141,6 +141,8 @@ and readiness logic as a hook.
 
 [Architecture](docs/architecture.md) · [Verification results](docs/verification.md) · [Bug log](docs/bug-log.md)
 
+For the Docker blue/green demo with webhook-triggered repair, see the [live deployment kit](deploy/README.md).
+
 ## Research
 
 Use the [LineVul CPU setup](docs/linevul.md) to score a C/C++ project with the

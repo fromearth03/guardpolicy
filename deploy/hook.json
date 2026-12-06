@@ -1,0 +1,9 @@
+{
+  "test": {"command": ["/opt/guardpolicy/deploy/bin/test-candidate.sh"], "timeoutSeconds": 90},
+  "build": {"command": ["/opt/guardpolicy/deploy/bin/build-candidate.sh"], "timeoutSeconds": 120},
+  "start": {"command": ["/opt/guardpolicy/deploy/bin/start-candidate.sh"], "timeoutSeconds": 45},
+  "preflight": {"command": ["/opt/guardpolicy/deploy/bin/health.sh", "candidate"], "timeoutSeconds": 25},
+  "activate": {"command": ["/opt/guardpolicy/deploy/bin/switch.sh"], "timeoutSeconds": 25},
+  "health": {"command": ["/opt/guardpolicy/deploy/bin/health.sh"], "timeoutSeconds": 25},
+  "rollback": {"command": ["/opt/guardpolicy/deploy/bin/rollback.sh"], "timeoutSeconds": 50}
+}
