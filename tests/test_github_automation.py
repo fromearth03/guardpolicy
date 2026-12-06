@@ -48,6 +48,7 @@ class FakeGitHub:
         self.hostname = 'first.trycloudflare.com'
         self.hook = {'url': 'https://old.trycloudflare.com/webhook/github',
                      'content_type': 'form', 'insecure_ssl': '1', 'secret': 'keep-this'}
+        self.hook_events = ['dependabot_alert', 'workflow_run']
         self.token = 'local_test_token'
         self.error_path = None
         self.error_method = None
@@ -112,8 +113,12 @@ class FakeGitHub:
         if path == '/hooks':
             return 200, [
                 {'id': 2, 'active': True, 'events': ['push']},
-                {'id': 3, 'active': True, 'events': ['dependabot_alert'], 'config': self.hook},
+                {'id': 3, 'active': True, 'events': self.hook_events, 'config': self.hook},
             ]
+        if path == '/hooks/3' and method == 'PATCH':
+            self.hook_events.extend(body['add_events'])
+            self.hook.update(body['config'])
+            return 200, {}
         if path == '/hooks/3/config' and method == 'PATCH':
             self.hook.update(body)
             return 200, self.hook
@@ -284,6 +289,21 @@ class GitHubAutomationTest(unittest.TestCase):
         self.fake.error_path = None
         sync.poll()
         self.assertEqual(self.fake.hostname, sync.applied)
+
+    def test_hook_sync_adds_workflow_events_and_preserves_secret_and_other_events(self):
+        secret_file = self.store / 'secret'
+        secret = 'example-shared-secret-for-test-only'
+        secret_file.write_text(secret + '\n')
+        self.fake.hook_events = ['dependabot_alert', 'push']
+        self.fake.hook['url'] = 'https://first.trycloudflare.com/webhook/github'
+        messages = []
+        sync = HookSync(self.github, self.endpoint + '/quicktunnel', secret_file=secret_file, log=messages.append)
+        sync.poll()
+        sync.poll()
+        self.assertEqual(['dependabot_alert', 'push', 'workflow_run'], self.fake.hook_events)
+        self.assertEqual(secret, self.fake.hook['secret'])
+        self.assertEqual(1, len(self.writes()))
+        self.assertNotIn(secret, '\n'.join(messages))
 
 
 if __name__ == '__main__':

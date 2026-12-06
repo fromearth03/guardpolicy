@@ -486,10 +486,11 @@ with no rebuild (`--policy FILE` in `AgentMain`).
 
 How the data is executed:
 
-1. `CommandContext.evaluate` (`CommandContext.java:203`) converts one finding into an
-   `Engine.Event` with the 14 fields of `Engine.SCHEMA` (CVE, package, CVSS, EPSS,
-   exploitation flags, and the release evidence flags such as `tests_passed`).
-   Unavailable scores and flags become 0 and false, as the README states.
+1. `CommandContext.evaluate` converts dependency and source evidence into an
+   `Engine.Event`. The event includes CVE, package, CVSS, EPSS, exploitation flags,
+   release evidence such as `tests_passed`, and the `source_review` and
+   `source_score` fields. Older dependency telemetry supplies the existing fields
+   and receives defaults of false and zero for the source fields.
 2. `Policy.evaluate` (`Engine.java:198`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
@@ -510,6 +511,13 @@ How the data is executed:
    the fixed `source_fix` hook with verification evidence on standard input. The
    command records the PR number, URL and merge state in `Decision.SourceFix`. A
    GitHub failure leaves the live decision in `promoted` status.
+6. The webhook dispatcher queues verified workflow run identities for the same
+   per-project worker. `PythonTools` imports the bounded LineVul artifact when the
+   worker reaches that request. Rule 11 uses the highest function probability.
+   Source decisions can execute only the alert and human review commands.
+   `Decision.sourceReview` carries a `SourceReview` record that copies its JSON
+   tree when callers supply or retrieve it. The decision log
+   records successful imports and provides run-ID deduplication after restart.
 
 Why it satisfies the concept: the rules are values that the program builds, validates
 (schema, types, ranges, size limits) and interprets. The safety invariants are enforced in

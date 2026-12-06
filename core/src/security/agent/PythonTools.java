@@ -47,6 +47,7 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
 
     /** {@inheritDoc} */
     @Override public ScanEvent scan(ScanRequest request) throws IOException, InterruptedException {
+        if (request.run() != null) return importSourceReview(request);
         List<String> args = new ArrayList<>(List.of("scan", request.project().toString(), "--raw-json"));
         if (sandboxes.contains(request.project())) args.add("--sandbox");
         if (live) args.add("--publish-live-report");
@@ -57,6 +58,17 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
                  | DateTimeException | JsonParseException error) {
             throw new IOException("Invalid Python scan response: " + error.getMessage(), error);
         }
+    }
+
+    private ScanEvent importSourceReview(ScanRequest request) throws IOException, InterruptedException {
+        var run = request.run();
+        var reply = invokeModule("agent.source_workflow", null, 30,
+            List.of(run.repository(), Long.toString(run.id()), run.commit()));
+        if (reply.has("error")) throw new IOException(reply.get("error").getAsString());
+        var review = new SourceReview(run, reply.getAsJsonObject("report"));
+        return new ScanEvent(request.source(), request.project(), List.of(), Instant.now(),
+            new DependencyInventory(List.of(), List.of()), new DependencyGraph(Map.of(), Map.of(), List.of()),
+            true, List.of(), null, null, review);
     }
 
     /** {@inheritDoc} */
@@ -159,7 +171,11 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
     }
 
     private ProcessBuilder builder(List<String> args) {
-        List<String> command = new ArrayList<>(List.of("python3", "-m", "agent"));
+        return builder("agent", args);
+    }
+
+    private ProcessBuilder builder(String module, List<String> args) {
+        List<String> command = new ArrayList<>(List.of("python3", "-m", module));
         command.addAll(args);
         var builder = new ProcessBuilder(command).directory(root.toFile())
             .redirectError(ProcessBuilder.Redirect.INHERIT);
@@ -171,11 +187,16 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
 
     private JsonObject invoke(String input, int timeoutSeconds, List<String> args)
             throws IOException, InterruptedException {
+        return invokeModule("agent", input, timeoutSeconds, args);
+    }
+
+    private JsonObject invokeModule(String module, String input, int timeoutSeconds, List<String> args)
+            throws IOException, InterruptedException {
         Path output = Files.createTempFile("guardpolicy-python-", ".json");
         Path stdin = null;
         Process process = null;
         try {
-            var command = builder(args).redirectOutput(output.toFile());
+            var command = builder(module, args).redirectOutput(output.toFile());
             if (input != null) {
                 stdin = Files.createTempFile("guardpolicy-input-", ".json");
                 Files.writeString(stdin, input, StandardCharsets.UTF_8);

@@ -4,9 +4,9 @@ The shop starts on lodash 4.17.20. The updater picks a published same-major vers
 
 ## Configure the app repository and VM
 
-Use `fromearth03/guardpolicy-demo-app` for the existing demo. For a fresh app repository, publish the contents of `deploy/demo-app/` at its root, including `.github/dependabot.yml` and `package-lock.json`. Enable the dependency graph and Dependabot alerts. Under **Settings > General > Pull Requests**, enable squash merging and, if available, **Allow auto-merge** so GitHub can wait for required checks. [Dependabot settings](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts), [GitHub auto-merge](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request)
+Use `fromearth03/guardpolicy-demo-app` for the existing demo. For a fresh app repository, publish the contents of `deploy/demo-app/` at its root, including `.github/`, `native/` and `package-lock.json`. Enable GitHub Actions, the dependency graph and Dependabot alerts. Under **Settings > General > Pull Requests**, enable squash merging and, if available, **Allow auto-merge** so GitHub can wait for required checks. [Dependabot settings](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts), [GitHub auto-merge](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/automatically-merging-a-pull-request)
 
-Create a fine-grained token for that app repository only. Grant **Contents**, **Pull requests** and **Webhooks** read and write access and **Metadata** read access. On the VM, enter the token at the hidden prompt. Preserve the existing webhook secret so GitHub can keep signing with it.
+Create a fine-grained token for that app repository only. Grant **Contents**, **Pull requests** and **Webhooks** read and write access. Grant **Metadata** and **Actions** read access, including artifact downloads. On the VM, enter the token at the hidden prompt. Preserve the existing webhook secret so GitHub can keep signing with it. [GitHub Actions artifact permissions](https://docs.github.com/en/rest/actions/artifacts#download-an-artifact)
 
 ```bash
 mkdir -p ~/guardpolicy-demo
@@ -65,11 +65,20 @@ From `~/guardpolicy-demo` on the VM, find the `https://<host>.trycloudflare.com`
 docker compose --env-file .env -f deploy/compose.yml --profile tunnel logs --tail 50 tunnel
 ```
 
-In the app repository, edit the existing webhook or create one under **Settings > Webhooks**. Set the payload URL to `https://<host>.trycloudflare.com/webhook/github`, the content type to `application/json`, and SSL verification to enabled. Use the same secret as `secrets/webhook-secret`. Select **Dependabot alerts** and keep the hook active. If there are multiple active hooks for that event, put the desired hook's numeric ID in `GP_WEBHOOK_ID` in `.env` and recreate the agent. [GitHub webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert)
+In the app repository, edit the existing webhook or create one under **Settings > Webhooks**. Set the payload URL to `https://<host>.trycloudflare.com/webhook/github`, the content type to `application/json`, and SSL verification to enabled. Use the same secret as `secrets/webhook-secret`. Select **Dependabot alerts** and **Workflow runs** and keep the hook active. If there are multiple active Dependabot hooks, put the desired hook's numeric ID in `GP_WEBHOOK_ID` in `.env` and recreate the agent. [GitHub webhook events](https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run)
 
-On startup and after a tunnel hostname change, the agent reads `http://gp-tunnel:2000/quicktunnel` and updates the hook URL, JSON content type and SSL verification. It leaves the webhook secret and event selection intact. Errors use bounded backoff. The agent log reports successful URL changes. GitHub's **Recent Deliveries** shows the resulting webhook responses. [Webhook configuration API](https://docs.github.com/en/rest/repos/webhooks#update-a-webhook-configuration-for-a-repository), [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
+On startup and after a tunnel hostname change, the agent reads `http://gp-tunnel:2000/quicktunnel` and syncs the hook URL, JSON content type, SSL verification and both event subscriptions. It preserves the existing secret and adds any missing subscription alongside the existing ones. Errors use bounded backoff. The agent log reports successful updates. GitHub's **Recent Deliveries** shows webhook responses. [Webhook update API](https://docs.github.com/en/rest/repos/webhooks#update-a-repository-webhook), [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
 Smee is available through the optional `smee` profile. To try it, set `GP_HOOK_SYNC=0` and `SMEE_URL` in `.env`, stop the tunnel, build Smee, start with `--profile smee up -d --no-build proxy agent smee dashboard`, and point the GitHub hook at the Smee channel. GitHub signs the original bytes. Smee can reserialize JSON, so the agent's HMAC check returns HTTP 403 when those bytes change. The quick tunnel forwards the original bytes.
+
+## Demonstrate automatic C/C++ review
+
+1. Deploy the updated agent and dashboard and confirm both webhook subscriptions are active.
+2. Copy the LineVul workflow, vendored inference, and `native/` files to the app repository. Commit and push them to `main` to run **GuardPolicy LineVul**. A pull request with C/C++ changes also runs the workflow. **Run workflow** in the Actions tab reviews all tracked C/C++ files in the selected ref.
+3. Open the workflow's job summary and artifact **guardpolicy-source-review**. Then open **Source review** in the tunneled dashboard. Check that the commit SHA matches the workflow and inspect the reviewed files, function probabilities, and ranked lines.
+4. The [safe C baseline](demo-app/native-demo/README.md) scored below the review threshold. Exercise the threshold path locally with the explicitly synthetic report in `tests/test_source_workflow.py` after building the Java core.
+
+GitHub Actions builds the C helper and runs the checkpoint on CPU. The VM downloads only the resulting JSON ZIP. Keep the decision logs under `state/reports/` to retain the dashboard's latest source review and avoid importing the same workflow run after a restart. HTTP 202 in **Recent Deliveries** means the agent queued the import. If an import failed, check the decision log, fix the token or artifact issue, and redeliver before the seven-day artifact expiry.
 
 ## Verify promotion and source publishing
 

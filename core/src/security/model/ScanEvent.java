@@ -18,16 +18,19 @@ import java.util.Objects;
  * @param diagnostics scanner and enrichment messages
  * @param activeRelease active release name for a sandbox, or null
  * @param alert verified alert for a webhook, or null for a schedule
+ * @param sourceReview imported workflow evidence, or null for a dependency scan
  */
 public record ScanEvent(Source source, Path project, List<Finding> findings, Instant timestamp,
                         DependencyInventory inventory, DependencyGraph graph, boolean complete,
-                        List<String> diagnostics, String activeRelease, WebhookAlert alert) {
+                        List<String> diagnostics, String activeRelease, WebhookAlert alert, SourceReview sourceReview) {
     /** Input that triggered a project scan. */
     public enum Source {
         /** The periodic timer or a one-shot request. */
         SCHEDULE,
         /** A signature-verified Dependabot alert. */
-        WEBHOOK
+        WEBHOOK,
+        /** A signature-verified source review workflow completion. */
+        SOURCE_REVIEW
     }
 
     /**
@@ -42,6 +45,7 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
      * @param diagnostics nonnull list of scanner messages
      * @param activeRelease sandbox baseline name, or null for a directory
      * @param alert webhook alert if and only if the source is WEBHOOK
+     * @param sourceReview workflow evidence if and only if the source is SOURCE_REVIEW
      * @throws NullPointerException if a required input is null
      * @throws IllegalArgumentException if the project, alert, or finding contradicts the scan
      * Postcondition: the observation cannot change after publication.
@@ -55,6 +59,8 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
         findings = List.copyOf(findings);
         diagnostics = List.copyOf(diagnostics);
         if (!project.isAbsolute() || !project.equals(project.normalize()) || (source == Source.WEBHOOK) != (alert != null)
+                || (source == Source.SOURCE_REVIEW) != (sourceReview != null)
+                || (sourceReview != null && (!findings.isEmpty() || activeRelease != null || !complete))
                 || (activeRelease != null && activeRelease.isBlank()))
             throw new IllegalArgumentException("Invalid scan project, source or active release");
         var packages = inventory.versions();
@@ -63,6 +69,25 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
             if (!packages.getOrDefault(dependency.packageKey(), java.util.Set.of()).contains(dependency.version()))
                 throw new IllegalArgumentException("Finding absent from inventory: " + dependency);
         }
+    }
+
+    /**
+     * Captures a dependency scan.
+     * @param source schedule or webhook trigger
+     * @param project absolute watched directory
+     * @param findings findings present in the inventory
+     * @param timestamp observation time
+     * @param inventory scanned inventory
+     * @param graph dependency edges
+     * @param complete lookup and inventory coverage
+     * @param diagnostics scanner messages
+     * @param activeRelease sandbox baseline, or null
+     * @param alert verified Dependabot metadata, or null
+     */
+    public ScanEvent(Source source, Path project, List<Finding> findings, Instant timestamp,
+                     DependencyInventory inventory, DependencyGraph graph, boolean complete,
+                     List<String> diagnostics, String activeRelease, WebhookAlert alert) {
+        this(source, project, findings, timestamp, inventory, graph, complete, diagnostics, activeRelease, alert, null);
     }
 
     /**

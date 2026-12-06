@@ -11,3 +11,8 @@ inventory before promotion. Keep the baseline private and reachable only over a 
 
 This directory is a standalone npm repository. Publish its contents, including
 `.github/dependabot.yml` and `package-lock.json`, to enable GitHub Dependabot alerts.
+
+`native/` contains a C helper that sums cart prices in cents. The **GuardPolicy
+LineVul** workflow builds and tests it with GCC, scores changed C/C++ files on
+GitHub Actions, and uploads `guardpolicy-source-review`. The Node app uses its
+existing cart calculation at runtime. See the [measured safe baseline](native-demo/README.md).

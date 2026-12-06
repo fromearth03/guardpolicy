@@ -836,12 +836,12 @@ function codeLines(hints) {
 function functionCard(item, flagged, threshold) {
   const node = element('article', undefined, 'source-function');
   const header = element('div', undefined, 'function-heading');
-  const location = item.file + ':' + item.start + (item.end > item.start ? '–' + item.end : '');
+  const location = item.file + ':' + item.start + (item.end > item.start ? '-' + item.end : '');
   const label = element('div');
   label.append(element('h3', item.name || location));
   if (item.name) label.append(element('p', location, 'secondary'));
   if (item.truncated) label.append(badge('Truncated'));
-  header.append(label, badge(flagged ? 'Needs review' : 'Below threshold', flagged ? 'warn' : 'neutral'));
+  header.append(label, badge(flagged ? 'Needs review' : 'No flagged lines', flagged ? 'warn' : 'neutral'));
   const probability = element('div', undefined, 'function-score');
   const score = element('span', 'Model probability', 'secondary');
   probability.append(score, scoreCell(item.probability));
@@ -858,16 +858,28 @@ function renderSource() {
   const list = $('source-list');
   list.replaceChildren();
   $('source-count').hidden = !review;
+  $('source-commit').hidden = !review?.commit;
+  $('source-files').hidden = !review?.files;
   $('source-skipped').hidden = true;
   notice('source-notice', failed && review ? 'Source report unavailable. Showing the last loaded review.' : '');
   if (!review) {
-    $('source-model').textContent = failed ? 'Source review unavailable.' : 'No source review attached to this scan.';
+    $('source-model').textContent = failed ? 'Source review unavailable.' : 'No source review recorded.';
     notice('source-empty', failed ? 'Refresh after checking the source report.'
-      : 'Attach a review to a scan or set GUARDPOLICY_SOURCE_REPORT to a LineVul report.');
+      : 'Run GuardPolicy LineVul in GitHub Actions or attach a local review.');
     return;
   }
   const flagged = review.findings.length;
-  $('source-model').textContent = review.model + ' · C/C++';
+  $('source-model').textContent = review.model + ' · C/C++' + (review.run_id ? ' · GitHub Actions' : '');
+  if (review.commit) {
+    const commit = element('code', review.commit);
+    const metadata = $('source-commit');
+    metadata.replaceChildren('Commit ', commit);
+    if (review.timestamp) metadata.append(' · ', timestamp(review.timestamp));
+  }
+  if (review.files) {
+    $('source-files-count').textContent = `${review.files.length} C/C++ ${review.files.length === 1 ? 'file' : 'files'}`;
+    $('source-files-list').replaceChildren(...review.files.map(file => element('li', file)));
+  }
   updateBadge('source-count', `${flagged} flagged ${flagged === 1 ? 'line' : 'lines'}`, flagged ? 'warn' : 'neutral');
   const functions = review.functions || [];
   const hasNativeFunctions = functions.length > 0;
@@ -915,7 +927,8 @@ const validators = {
   agent: data => records(data, event => typeof event.project === 'string' && optionalStrings(event.actions)
     && optionalStrings(event.matchedRules) && optionalStrings(event.suppressed)),
   source: data => records(data?.findings, item => typeof item.file === 'string' && Number.isInteger(item.line))
-    && typeof data.model === 'string' && (data.skipped_files === undefined || Array.isArray(data.skipped_files))
+    && typeof data.model === 'string' && optionalStrings(data.files)
+    && (data.skipped_files === undefined || Array.isArray(data.skipped_files))
     && (data.functions === undefined || records(data.functions, item => typeof item.file === 'string'
       && (item.suspicious_lines === undefined || records(item.suspicious_lines, hint => Number.isInteger(hint.line))))),
 };

@@ -9,3 +9,4 @@ RULE "07 Deploy verified patch" WHEN affected == true AND patch_available == tru
 RULE "08 Roll back failed candidate" WHEN candidate_deployed == true AND (health_ok == false OR tests_passed == false OR patch_verified == false) THEN rollback, alert;
 RULE "09 Warn about high severity" WHEN affected == true AND cvss >= 7 AND cvss < 9 THEN alert;
 RULE "10 Incomplete scan" WHEN scan_ok == false THEN block_deployment, manual_review;
+RULE "11 Review suspicious source" WHEN source_review == true AND source_score >= 0.5 THEN alert, urgent_review;

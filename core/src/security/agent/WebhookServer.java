@@ -13,14 +13,16 @@ import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import security.model.WebhookAlert;
+import security.model.WorkflowRun;
 
 /**
- * Dependabot webhook transport. Thread safety argument: configuration is immutable,
+ * GitHub webhook transport. Thread safety argument: configuration is immutable,
  * a new Mac is used per request, and delivery deduplication and enqueue are synchronized.
  */
 public final class WebhookServer implements AutoCloseable {
     private static final int MAX_BODY = 1024 * 1024;
     private static final int DEDUP_LIMIT = 4096;
+    private static final String SOURCE_WORKFLOW = "GuardPolicy LineVul";
     private static final Pattern DELIVERY = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
     private static final Pattern ADVISORY = Pattern.compile("CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9]{4}(?:-[a-z0-9]{4}){2}");
     private static final Map<String, String> ECOSYSTEMS = Map.ofEntries(
@@ -114,9 +116,12 @@ public final class WebhookServer implements AutoCloseable {
         private final LinkedHashMap<String, Receipt> deliveries = new LinkedHashMap<>();
         private final Set<String> digests = new HashSet<>();
         private final Set<AlertEvent> alertEvents = new HashSet<>();
+        private final Set<RunKey> pendingRuns = new HashSet<>();
+        private final LinkedHashSet<RunKey> completedRuns = new LinkedHashSet<>();
 
         private record AlertEvent(String repository, long number, String action, String updatedAt) {}
         private record Receipt(String digest, AlertEvent alertEvent) {}
+        private record RunKey(String repository, long id) {}
 
         /**
          * Configures delivery validation and dispatch to the watched projects.
@@ -149,7 +154,8 @@ public final class WebhookServer implements AutoCloseable {
             String digest = sign(body);
             if (signature == null || !MessageDigest.isEqual(("sha256=" + digest).getBytes(StandardCharsets.US_ASCII),
                     signature.getBytes(StandardCharsets.US_ASCII))) return 403;
-            if (!"dependabot_alert".equals(event)) return 204;
+            boolean sourceReview = "workflow_run".equals(event);
+            if (!sourceReview && !"dependabot_alert".equals(event)) return 204;
             if (delivery == null || !DELIVERY.matcher(delivery).matches()) return 400;
             try {
                 var payload = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -157,6 +163,16 @@ public final class WebhookServer implements AutoCloseable {
                 Path project = repositories.get(repository);
                 if (project == null) return 403;
                 String action = string(payload, "action");
+                if (sourceReview) {
+                    if (!action.equals("completed")) return 204;
+                    var run = payload.getAsJsonObject("workflow_run");
+                    if (!SOURCE_WORKFLOW.equals(string(run, "name")) || !"success".equals(string(run, "conclusion")))
+                        return 204;
+                    var id = run.getAsJsonPrimitive("id");
+                    if (!id.isNumber()) return 400;
+                    return dispatchSource(project, new WorkflowRun(repository,
+                        Long.parseLong(id.getAsString()), string(run, "head_sha")));
+                }
                 if (!List.of("created", "reopened", "auto_reopened").contains(action)) return 204;
                 var alert = payload.getAsJsonObject("alert");
                 var packageData = alert.getAsJsonObject("dependency").getAsJsonObject("package");
@@ -175,8 +191,27 @@ public final class WebhookServer implements AutoCloseable {
                     new WebhookAlert(ecosystem, name, identifiers, alertEvent == null ? null : alertEvent.number()));
             } catch (RejectedExecutionException error) {
                 return 503;
-            } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException error) {
+            } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException
+                     | ClassCastException error) {
                 return 400;
+            }
+        }
+
+        private synchronized int dispatchSource(Path project, WorkflowRun run) {
+            var key = new RunKey(run.repository(), run.id());
+            if (completedRuns.contains(key) || pendingRuns.contains(key)) return 204;
+            var result = supervisor.sourceReview(project, run);
+            pendingRuns.add(key);
+            result.whenComplete((decision, error) -> finishSource(key,
+                error == null && decision.sourceReview() != null && decision.status().equals("reviewed")));
+            return 202;
+        }
+
+        private synchronized void finishSource(RunKey key, boolean success) {
+            pendingRuns.remove(key);
+            if (success) {
+                completedRuns.add(key);
+                if (completedRuns.size() > DEDUP_LIMIT) completedRuns.removeFirst();
             }
         }
 

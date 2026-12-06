@@ -49,6 +49,40 @@ localization code uses only the first block. GuardPolicy imports ranked lines as
 findings when the function probability exceeds 0.5. Attention scores are review hints.
 [LineVul paper](https://doi.org/10.1145/3524842.3528452) · [Replication code](https://github.com/awsm-research/LineVul/blob/9401ec6e60b762a9308645961268203244bee048/linevul/linevul_main.py#L705-L724)
 
+## Automatic reviews on GitHub Actions
+
+The demo app's **GuardPolicy LineVul** workflow scores C/C++ files changed by a
+push to `main` or a pull request. A manual dispatch scores all tracked C/C++
+files. The workflow builds and tests the C cart helper with GCC, downloads and
+caches the official checkpoint by SHA-256, and checks its digest on each run.
+The runner installs a CPU-only PyTorch wheel and uses the pinned CodeBERT
+tokenizer revision. The standalone app vendors the four inference files under
+`.github/guardpolicy-linevul/`. Update those copies along with the original
+files, as checked by the Python test suite.
+
+The artifact `guardpolicy-source-review` contains `source-review.json`. It
+uses the existing report fields and adds the commit SHA, selected files,
+function names where available, and the text of ranked lines. The agent
+receives `workflow_run` for the configured repository, verifies its HMAC
+signature, and queues completed successful runs of **GuardPolicy LineVul**.
+The worker lists the run's artifacts with an Actions read token, follows the
+signed download redirect without the token, and reads one ZIP entry in memory.
+The compressed download and expanded JSON each have a 512 KiB limit. The
+importer binds the report to the signed commit SHA and validates files,
+probabilities, and ranked lines before passing the evidence to the policy.
+
+The maximum function probability is `source_score`. Rule 11 records
+`alert` and `urgent_review` at 0.5 or higher. The report independently marks
+ranked lines as findings when a probability exceeds 0.5, following the
+existing LineVul convention. The agent records a `SOURCE_REVIEW` decision
+with the run ID, commit, scores, ranked lines, matched rules, and commands.
+Successful imports are deduplicated by repository and workflow run ID using
+the retained decision logs. The dashboard shows the latest successful import,
+including its recorded time, reviewed files, and highlighted lines.
+
+See the [deployment steps](../deploy/README.md#demonstrate-automatic-cc-review)
+and [measured C baseline](../deploy/demo-app/native-demo/README.md).
+
 ## PrimeVul comparison
 
 The evaluation reproduced the baseline's deduplicated test order from the three pinned

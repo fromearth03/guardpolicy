@@ -169,12 +169,22 @@ final class ProjectAgentWorker {
         Decision result;
         try {
             ScanEvent event = work.observation();
+            WorkflowRun run = work.request() != null ? work.request().run()
+                : event.sourceReview() == null ? null : event.sourceReview().run();
+            if (run != null) {
+                var existing = log.imported(run);
+                if (existing != null) {
+                    work.result().complete(existing);
+                    return;
+                }
+            }
             if (event == null) {
                 event = scanner.scan(work.request());
                 CommandContext.requireMatchingScan(work.request(), event);
             }
-            boolean current = state.record(event);
-            if (current) registry.registerAll(event.findings().stream().map(Finding::advisory).toList());
+            boolean sourceReview = event.sourceReview() != null;
+            boolean current = sourceReview || state.record(event);
+            if (current && !sourceReview) registry.registerAll(event.findings().stream().map(Finding::advisory).toList());
             var commands = new CommandContext(event, policy, scanner, updater, exposed, hook);
             result = commands.execute(current);
             commands.promotedScan().ifPresent(state::record);
@@ -184,8 +194,10 @@ final class ProjectAgentWorker {
             work.result().completeExceptionally(error);
             throw error;
         } catch (IOException | RuntimeException error) {
+            var run = work.request() == null ? null : work.request().run();
+            String detail = run == null ? error.toString() : "Workflow run " + run.id() + ": " + error;
             result = new Decision(project.toString(), work.source(), Instant.now().toString(), "failed",
-                List.of(), List.of(), List.of(error.toString()), List.of(), null);
+                List.of(), List.of(), List.of(detail), List.of(), null);
         }
         try {
             log.append(result);

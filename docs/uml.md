@@ -9,7 +9,7 @@ other `Engine.*` types are nested types of `security.Engine`; the diagrams drop 
 ## 1. Model package (DTOs and ADTs)
 
 Immutable DTOs are Java records (`Dependency`, `Advisory`, `Finding`, `ScanEvent`,
-`Decision`, `WebhookAlert`). The ADTs are final classes with an abstraction function,
+`Decision`, `WebhookAlert`, `WorkflowRun`, `SourceReview`). The ADTs are final classes with an abstraction function,
 a representation invariant and `checkRep()` (`DependencyInventory`, `DependencyGraph`,
 `AdvisoryRegistry`, `ProjectSecurityState`, `ReleaseHistory`). `DependencyInventory` and
 `DependencyGraph` are immutable. The other three are mutable and thread safe.
@@ -65,11 +65,13 @@ classDiagram
     +List~String~ diagnostics
     +String activeRelease
     +WebhookAlert alert
+    +SourceReview sourceReview
   }
   class Source {
     <<enumeration>>
     SCHEDULE
     WEBHOOK
+    SOURCE_REVIEW
   }
   class Decision {
     <<record>>
@@ -82,6 +84,19 @@ classDiagram
     +List~String~ suppressed
     +List~FindingPath~ paths
     +String activeRelease
+    +SourceReview sourceReview
+  }
+  class WorkflowRun {
+    <<record>>
+    +String repository
+    +long id
+    +String commit
+  }
+  class SourceReview {
+    <<record>>
+    +WorkflowRun run
+    +JsonObject report
+    +score() double
   }
   class FindingPath {
     <<record>>
@@ -89,6 +104,9 @@ classDiagram
     +String advisoryId
     +List~Dependency~ path
   }
+  SourceReview --> WorkflowRun
+  ScanEvent --> SourceReview
+  Decision --> SourceReview
   class DependencyInventory {
     <<ADT, immutable>>
     -Map versions
@@ -200,6 +218,7 @@ classDiagram
     +startSchedule(Duration) void
     +scanNow(Path) CompletableFuture~Decision~
     +webhook(Path, WebhookAlert) CompletableFuture~Decision~
+    ~sourceReview(Path, WorkflowRun) CompletableFuture~Decision~
     +submit(ScanEvent) CompletableFuture~Decision~
     +health(Path) Health
     +advisories() Map
@@ -229,6 +248,7 @@ classDiagram
     +Path project
     +Source source
     +WebhookAlert alert
+    +WorkflowRun run
   }
   class WebhookServer {
     -HttpServer server
@@ -245,6 +265,8 @@ classDiagram
     -LinkedHashMap~String, Receipt~ deliveries
     -Set~String~ digests
     -Set~AlertEvent~ alertEvents
+    -Set~RunKey~ pendingRuns
+    -LinkedHashSet~RunKey~ completedRuns
     ~accept(byte[], String, String, String) int
     -dispatch(String, Receipt, Path, WebhookAlert) int
   }
@@ -300,6 +322,7 @@ classDiagram
     -List~Decision~ decisions
     ~append(Decision) void
     ~size() int
+    ~imported(WorkflowRun) Decision
     -checkRep() boolean
   }
   class AdvisoryRegistry
@@ -316,7 +339,7 @@ classDiagram
   AgentMain ..> PythonTools : creates
   AgentMain ..> ParseResult : Engine.parseRecovering
   WebhookServer "1" *-- "1" Dispatcher
-  Dispatcher --> AgentSupervisor : webhook(project, alert)
+  Dispatcher --> AgentSupervisor : queue alert or workflow run
   AgentSupervisor "1" *-- "1..*" ProjectAgentWorker : one per project
   AgentSupervisor "1" *-- "1" AdvisoryRegistry
   AgentSupervisor "1" *-- "1" DecisionLog
@@ -537,3 +560,33 @@ Notes on the diagram.
 - The `ReleaseTransaction` is opened in a try-with-resources block in
   `CommandContext.stage()`. Closing it restores the baseline if an activation was left
   open.
+
+## 5. Sequence: workflow completion to source review
+
+```mermaid
+sequenceDiagram
+  participant GH as GitHub Actions
+  participant WS as WebhookServer
+  participant W as ProjectAgentWorker
+  participant PY as PythonTools
+  participant POL as CommandContext and Engine
+  participant LOG as DecisionLog
+  participant UI as Dashboard
+
+  GH->>WS: Signed workflow_run delivery
+  WS->>WS: Verify HMAC, repository, workflow and conclusion
+  WS->>W: Enqueue workflow run through AgentSupervisor
+  WS-->>GH: HTTP 202
+  W->>LOG: Look up completed repository and run ID
+  alt New run
+    W->>PY: Import source review
+    PY->>GH: List run artifacts and request download
+    GH-->>PY: Signed download URL
+    PY->>PY: Read bounded ZIP and validate report against commit
+    PY-->>W: ScanEvent with SourceReview
+    W->>POL: Evaluate source_score and run review commands
+    POL-->>W: Decision with source evidence
+    W->>LOG: Append SOURCE_REVIEW
+  end
+  UI->>LOG: Read latest successful source review
+```

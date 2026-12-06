@@ -22,7 +22,7 @@ import security.model.*;
  */
 final class CommandContext {
     private static final Set<String> STATUSES = Set.of(
-        "incomplete", "clean", "findings", "stale", "failed", "blocked", "promoted", "rolled_back");
+        "incomplete", "clean", "findings", "stale", "failed", "blocked", "promoted", "rolled_back", "reviewed");
 
     private final ScanEvent event;
     private final Engine.ParseResult policy;
@@ -69,6 +69,7 @@ final class CommandContext {
         this.exposed = exposed;
         this.hook = hook;
         status = !event.complete() ? "incomplete" : event.findings().isEmpty() ? "clean" : "findings";
+        if (event.sourceReview() != null) status = "reviewed";
         active = event.activeRelease();
         suppressed.addAll(event.diagnostics());
         policy.errors().forEach(error -> suppressed.add("policy: " + error));
@@ -131,9 +132,12 @@ final class CommandContext {
             planned.addAll(evaluate(null, event.complete(), false, false, false, false).actions());
             try {
                 for (Action action : planned) {
-                    if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
+                    if (event.sourceReview() != null && !AgentCommand.supportsSourceReview(action))
+                        suppressed.add(action.name() + ": source review can only request human review");
+                    else if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
                 }
-                if (planned.contains(Action.stage_patch)) new AgentCommand.ApplyUpdate().execute(this);
+                if (event.sourceReview() == null && planned.contains(Action.stage_patch))
+                    new AgentCommand.ApplyUpdate().execute(this);
             } catch (IOException | RuntimeException error) {
                 status = "failed";
                 suppressed.add(error.toString());
@@ -147,7 +151,7 @@ final class CommandContext {
     private Decision decision() {
         return new Decision(event.project().toString(), event.source(), Instant.now().toString(), status,
             List.copyOf(matched), actions.stream().map(Action::name).toList(), suppressed, paths, active, hookResults,
-            sourceFix);
+            sourceFix, event.sourceReview());
     }
 
     /**
@@ -430,7 +434,9 @@ final class CommandContext {
             Map.entry("exposed", exposed && finding != null && !finding.dependency().ecosystem().equals("release")),
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
-            Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed)
+            Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
+            Map.entry("source_review", event.sourceReview() != null),
+            Map.entry("source_score", event.sourceReview() == null ? 0.0 : event.sourceReview().score())
         )));
         matched.addAll(evaluation.matchedRules());
         suppressed.addAll(evaluation.suppressed());
@@ -446,7 +452,8 @@ final class CommandContext {
      */
     static void requireMatchingScan(ScanRequest request, ScanEvent event) throws IOException {
         if (!request.project().equals(event.project()) || request.source() != event.source()
-                || !Objects.equals(request.alert(), event.alert()))
+                || !Objects.equals(request.alert(), event.alert())
+                || !Objects.equals(request.run(), event.sourceReview() == null ? null : event.sourceReview().run()))
             throw new IOException("Scanner returned an observation for a different request");
     }
 }

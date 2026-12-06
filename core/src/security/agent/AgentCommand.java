@@ -38,6 +38,15 @@ sealed interface AgentCommand {
         };
     }
 
+    /**
+     * Limits workflow artifacts to publishing human review requests.
+     * @param action proposed policy action
+     * @return whether the action can run on source review evidence alone
+     */
+    static boolean supportsSourceReview(Action action) {
+        return action == Action.alert || action == Action.urgent_review || action == Action.manual_review;
+    }
+
     /** Records the block on unsafe deployment. */
     record BlockDeployment() implements AgentCommand {
         /** @param context current scan. Postcondition: deployment block is recorded. */

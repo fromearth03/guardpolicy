@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 TOKEN_FILE = Path('/run/secrets/github-token')
@@ -48,27 +48,60 @@ class GitHub:
         self.token_file = token_file
         self.api = api
 
-    def _request(self, path, method, body):
+    def _headers(self):
         try:
             token = self.token_file.read_text(encoding='ascii').strip()
         except (OSError, UnicodeError):
             raise GitHubError('GitHub token file is unreadable.') from None
         if not re.fullmatch(r'[A-Za-z0-9_]+', token):
             raise GitHubError('GitHub token file is empty or invalid.')
+        return {
+            'Authorization': 'Bearer ' + token,
+            'Accept': 'application/vnd.github+json',
+            'Content-Type': 'application/json',
+            'User-Agent': 'GuardPolicy',
+            'X-GitHub-Api-Version': '2022-11-28',
+        }
+
+    def _request(self, path, method, body):
+        headers = self._headers()
         try:
-            return json_request(self.api + path, method=method, body=body, headers={
-                'Authorization': 'Bearer ' + token,
-                'Accept': 'application/vnd.github+json',
-                'Content-Type': 'application/json',
-                'User-Agent': 'GuardPolicy',
-                'X-GitHub-Api-Version': '2022-11-28',
-            })
+            return json_request(self.api + path, method=method, body=body, headers=headers)
         except GitHubError as error:
             raise GitHubError(f'GitHub {method} failed. {error}', error.status) from None
 
     def request(self, path='', *, method='GET', body=None, query=None):
         suffix = '?' + urlencode(query) if query else ''
         return self._request('/repos/' + self.repository + path + suffix, method, body)
+
+    def artifact_zip(self, artifact_id, limit):
+        url = f'{self.api}/repos/{self.repository}/actions/artifacts/{artifact_id}/zip'
+        try:
+            try:
+                response = OPENER.open(Request(url, headers=self._headers()), timeout=4)
+            except HTTPError as error:
+                with error:
+                    if error.code != 302:
+                        raise GitHubError(f'GitHub artifact request failed. HTTP {error.code}.', error.code)
+                    location = error.headers.get('Location', '')
+                target = urlsplit(location)
+                api = urlsplit(self.api)
+                local_test = api.scheme == target.scheme == 'http' and api.netloc == target.netloc
+                if (not target.hostname or target.username is not None or target.password is not None
+                        or not (target.scheme == 'https' or local_test)):
+                    raise GitHubError('GitHub returned an invalid artifact download URL.')
+                # The download URL is already signed. Do not forward the API credentials.
+                response = OPENER.open(Request(location), timeout=4)
+            with response:
+                data = response.read(limit + 1)
+            if len(data) > limit:
+                raise GitHubError('GitHub artifact exceeded the download limit.')
+            return data
+        except HTTPError as error:
+            error.close()
+            raise GitHubError(f'Artifact download failed. HTTP {error.code}.', error.code) from None
+        except (URLError, OSError, ValueError):
+            raise GitHubError('Artifact download failed.') from None
 
     def pages(self, path, **query):
         for page in range(1, 101):

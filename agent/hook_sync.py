@@ -1,5 +1,6 @@
-"""Keep the repository's Dependabot webhook pointed at the current quick tunnel."""
+"""Keep the repository's GitHub webhook subscribed and pointed at the current quick tunnel."""
 import os
+from pathlib import Path
 import re
 import sys
 from time import sleep
@@ -8,13 +9,16 @@ from .github import GitHub, GitHubError, json_request
 
 METRICS = 'http://gp-tunnel:2000/quicktunnel'
 HOSTNAME = re.compile(r'(?:https://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)')
+SECRET_FILE = Path('/run/secrets/webhook-secret')
+EVENTS = {'dependabot_alert', 'workflow_run'}
 
 
 class HookSync:
-    def __init__(self, github, metrics=METRICS, *, hook_id=None, log=print):
+    def __init__(self, github, metrics=METRICS, *, hook_id=None, secret_file=SECRET_FILE, log=print):
         self.github = github
         self.metrics = metrics
         self.hook_id = hook_id
+        self.secret_file = secret_file
         self.log = log
         self.applied = None
 
@@ -39,7 +43,19 @@ class HookSync:
             raise GitHubError('GitHub returned an invalid webhook ID.')
         target = {'url': f'https://{hostname}/webhook/github', 'content_type': 'json', 'insecure_ssl': '0'}
         current = hook.get('config', {})
-        if any(str(current.get(key)) != value for key, value in target.items()):
+        missing = sorted(EVENTS.difference(hook['events']))
+        if missing:
+            # Updating the full hook requires resending the shared secret to preserve signing.
+            try:
+                secret = self.secret_file.read_text(encoding='utf-8').rstrip()
+            except (OSError, UnicodeError):
+                raise GitHubError('Webhook secret file is unreadable.') from None
+            if len(secret.encode()) < 32:
+                raise GitHubError('Webhook secret must be at least 32 bytes.')
+            self.github.request(f'/hooks/{hook_id}', method='PATCH',
+                                body={'add_events': missing, 'config': {**target, 'secret': secret}})
+            self.log(f'Updated GitHub webhook {hook_id} subscriptions and target URL.')
+        elif any(str(current.get(key)) != value for key, value in target.items()):
             self.github.request(f'/hooks/{hook_id}/config', method='PATCH', body=target)
             self.log(f'Updated GitHub webhook {hook_id} to {target["url"]}')
         self.applied = hostname
