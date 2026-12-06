@@ -6,10 +6,17 @@ from pathlib import Path
 import re
 
 SUPPORTED = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
+LINE_COMMENT = r'//(?:\\\n|[^\n])*'
+BLOCK_COMMENT = r'/\*(?:[^*]|\*(?!/))*\*/'
+RAW_STRING = r'\b(?:u8|u|U|L)?R"(?P<delimiter>[^\s()\\]{0,16})\([\s\S]*?\)(?P=delimiter)"'
+MACRO_RAW_STRING = RAW_STRING.replace('delimiter', 'macro_delimiter')
+QUOTED = r'''"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*' '''
+DIRECTIVE = (
+    rf'^(?:[ \t]|{BLOCK_COMMENT})*(?:\#|%:)'
+    rf'(?:\\\n|{LINE_COMMENT}|{BLOCK_COMMENT}|{MACRO_RAW_STRING}|{QUOTED}|[^\n])*'
+)
 LEXEMES = re.compile(
-    r'^[ \t]*\#(?:\\\n|[^\n])*|//(?:\\\n|[^\n])*|/\*[\s\S]*?\*/'
-    r'|\b(?:u8|u|U|L)?R"(?P<delimiter>[^\s()\\]{0,16})\([\s\S]*?\)(?P=delimiter)"'
-    r'''|"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*' '''
+    rf'(?P<noncode>{DIRECTIVE}|{LINE_COMMENT}|{BLOCK_COMMENT})|{RAW_STRING}|{QUOTED}'
     r"|\b\d[\w.]*(?:'[\w.]+)*|(?P<unterminated>/\*|\b(?:u8|u|U|L)?R\"|[\"'])",
     re.MULTILINE | re.VERBOSE,
 )
@@ -30,6 +37,13 @@ class FunctionSpan:
     start: int
     end: int
     code: str
+
+
+def mask_noncode(code):
+    """Mask comments and directives while keeping code, line breaks, and offsets."""
+    return LEXEMES.sub(
+        lambda token: MASK.sub(' ', token[0]) if token['noncode'] else token[0], code,
+    )
 
 
 def _mask_lexeme(match):

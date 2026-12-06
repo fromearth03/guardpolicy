@@ -97,6 +97,7 @@ classDiagram
     +WorkflowRun run
     +JsonObject report
     +score() double
+    +corroborated() int
   }
   class FindingPath {
     <<record>>
@@ -573,6 +574,7 @@ sequenceDiagram
   participant LOG as DecisionLog
   participant UI as Dashboard
 
+  GH->>GH: Score changed C/C++ functions and map analyzer findings
   GH->>WS: Signed workflow_run delivery
   WS->>WS: Verify HMAC, repository, workflow and conclusion
   WS->>W: Enqueue workflow run through AgentSupervisor
@@ -584,7 +586,8 @@ sequenceDiagram
     GH-->>PY: Signed download URL
     PY->>PY: Read bounded ZIP and validate report against commit
     PY-->>W: ScanEvent with SourceReview
-    W->>POL: Evaluate source_score and run review commands
+    W->>POL: Evaluate source_score and source_corroborated
+    Note over POL: Rule 11 alerts at 0.5. Rule 12 requests urgent review with corroboration.
     POL-->>W: Decision with source evidence
     W->>LOG: Append SOURCE_REVIEW
   end

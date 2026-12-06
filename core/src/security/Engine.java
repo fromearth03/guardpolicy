@@ -24,8 +24,14 @@ public final class Engine {
         Map.entry("patch_available", Kind.BOOLEAN), Map.entry("tests_passed", Kind.BOOLEAN),
         Map.entry("health_ok", Kind.BOOLEAN), Map.entry("patch_verified", Kind.BOOLEAN),
         Map.entry("scan_ok", Kind.BOOLEAN), Map.entry("candidate_deployed", Kind.BOOLEAN),
-        Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER));
-    private static final Map<String, Object> SOURCE_DEFAULTS = Map.of("source_review", false, "source_score", 0.0);
+        Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER),
+        Map.entry("source_corroborated", Kind.NUMBER));
+    private static final Map<String, Object> SOURCE_DEFAULTS = Map.of(
+        "source_review", false, "source_score", 0.0, "source_corroborated", 0.0);
+
+    private static boolean validCount(double count) {
+        return count >= 0 && count <= Integer.MAX_VALUE && count == Math.rint(count);
+    }
 
     /** Immutable telemetry. AF: values map field names to one complete vulnerability observation.
      * RI: keys equal SCHEMA, values have declared types and valid ranges, and IDs are well formed.
@@ -59,7 +65,8 @@ public final class Engine {
             return ((String)v.get("cve")).matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
                 && (double)v.get("cvss") >= 0 && (double)v.get("cvss") <= 10
                 && (double)v.get("epss") >= 0 && (double)v.get("epss") <= 1
-                && (double)v.get("source_score") >= 0 && (double)v.get("source_score") <= 1;
+                && (double)v.get("source_score") >= 0 && (double)v.get("source_score") <= 1
+                && validCount((double)v.get("source_corroborated"));
         }
         /**
          * Returns the telemetry values.
@@ -407,8 +414,11 @@ public final class Engine {
             if (actual != Kind.NUMBER && !op.equals("==") && !op.equals("!="))
                 throw new IllegalArgumentException("Only == and != are allowed for " + field);
             if (actual == Kind.NUMBER) {
-                double number = (double)value, max = field.equals("cvss") ? 10 : 1;
-                if (!Double.isFinite(number) || number < 0 || number > max)
+                double number = (double)value;
+                double max = field.equals("cvss") ? 10 : 1;
+                boolean valid = field.equals("source_corroborated") ? validCount(number)
+                    : Double.isFinite(number) && number >= 0 && number <= max;
+                if (!valid)
                     throw new IllegalArgumentException("Score literal out of range for " + field);
             }
             return new Compare(field, op, value);

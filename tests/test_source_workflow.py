@@ -28,6 +28,8 @@ SHA = 'a' * 40
 REPO = 'owner/shop'
 TOKEN = 'test_token_12345'
 SECRET = b'shared_secret_for_source_workflow_tests'
+ANALYZER_FINDING = {'tool': 'flawfinder', 'rule_id': 'FF1001', 'line': 9,
+                    'severity': '2', 'message': 'Review this library call.'}
 
 
 def sample(probability=0.6):
@@ -78,6 +80,16 @@ class ArchiveTests(unittest.TestCase):
         source = sample()
         source['functions'][0]['probability'] = float('nan')
         self.assertRaisesRegex(ValueError, 'score', review_report, source, SHA)
+
+    def test_analyzer_findings_are_optional_and_must_point_inside_the_function(self):
+        source = sample()
+        self.assertNotIn('analyzer_findings', review_report(source, SHA)['functions'][0])
+        source['functions'][0]['analyzer_findings'] = [ANALYZER_FINDING]
+        self.assertEqual([ANALYZER_FINDING], review_report(source, SHA)['functions'][0]['analyzer_findings'])
+        for changes in ({'line': 19}, {'tool': 'unknown'}, {'message': 1}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'analyzer'):
+                source['functions'][0]['analyzer_findings'] = [{**ANALYZER_FINDING, **changes}]
+                review_report(source, SHA)
 
 
 @unittest.skipUnless(CLASSES.is_file(), 'build the Java agent before testing its HTTP listener')
@@ -192,13 +204,16 @@ class WorkflowDeliveryTests(unittest.TestCase):
             self.assertEqual([], self.requests)
 
     def test_downloads_with_file_token_evaluates_and_deduplicates_by_run_across_restarts(self):
+        source = sample()
+        source['functions'][0]['analyzer_findings'] = [ANALYZER_FINDING]
+        self.archive = zipped(json.dumps(source).encode())
         with self.java_agent('agent-events-first.json') as (url, log):
             self.assertEqual(202, self.send(url))
             self.assertEqual(204, self.send(url, suffix=' '))
             event, = self.wait_for(log, 1)
             self.assertEqual('SOURCE_REVIEW', event['source'])
             self.assertEqual('reviewed', event['status'])
-            self.assertEqual(['11 Review suspicious source'], event['matchedRules'])
+            self.assertEqual(['11 Review suspicious source', '12 Review corroborated source'], event['matchedRules'])
             self.assertEqual(['alert', 'urgent_review'], event['actions'])
             self.assertEqual(SHA, event['sourceReview']['run']['commit'])
             self.assertEqual(0.6, event['sourceReview']['report']['functions'][0]['probability'])
@@ -214,6 +229,7 @@ class WorkflowDeliveryTests(unittest.TestCase):
             self.assertEqual('42', historic['run_id'])
             self.assertEqual(SHA, historic['commit'])
             self.assertEqual('return false;', historic['functions'][0]['suspicious_lines'][0]['text'])
+            self.assertEqual([ANALYZER_FINDING], historic['functions'][0]['analyzer_findings'])
             self.assertEqual(202, self.send(url))
             self.assertEqual(202, self.send(url, run_id=43))
             event, = self.wait_for(log, 1)
@@ -232,4 +248,6 @@ class WorkflowDeliveryTests(unittest.TestCase):
             deadline = monotonic() + 3
             while self.send(url) == 204 and monotonic() < deadline:
                 sleep(0.02)
-            self.assertEqual('reviewed', self.wait_for(log, 2)[1]['status'])
+            reviewed = self.wait_for(log, 2)[1]
+            self.assertEqual('reviewed', reviewed['status'])
+            self.assertEqual(['alert'], reviewed['actions'])

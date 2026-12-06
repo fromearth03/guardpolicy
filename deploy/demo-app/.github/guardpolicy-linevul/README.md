@@ -1,9 +1,11 @@
 # GuardPolicy LineVul inference
 
-The four files in `linevul/` mirror GuardPolicy's `linevul/` directory.
-Make changes there first and copy `infer.py`, `model.py`, `source.py`, and
-`provenance.json` here. GuardPolicy tests compare the files byte for byte.
+The files in `linevul/` mirror GuardPolicy's `linevul/` directory.
+Make changes there first and copy `analyzers.py`, `infer.py`, `model.py`,
+`source.py`, and `provenance.json` here. GuardPolicy tests compare the files byte for byte.
 The workflow downloads weights and the tokenizer from the recorded provenance.
+It runs cppcheck and flawfinder on the selected C/C++ files and includes
+diagnostics within scored function spans in the source review artifact.
 
 The model comes from Fu and Tantithamthavorn, *LineVul: A Transformer-based
 Line-Level Vulnerability Prediction* (MSR 2022).

@@ -61,6 +61,26 @@ def line_number(value):
     return value
 
 
+def analyzer_findings(items, start, end):
+    if not isinstance(items, list):
+        raise ValueError('Invalid source analyzer findings')
+    findings = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError('Invalid source analyzer finding')
+        line = line_number(item.get('line'))
+        if item.get('tool') not in ('cppcheck', 'flawfinder') or not start <= line <= end:
+            raise ValueError('Invalid source analyzer tool or location')
+        finding = {'tool': item['tool'], 'line': line}
+        for key, limit in (('rule_id', 160), ('severity', 32), ('message', 512)):
+            value = item.get(key)
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError('Invalid source analyzer finding text')
+            finding[key] = value
+        findings.append(finding)
+    return findings
+
+
 def review_report(payload, commit):
     if (not isinstance(payload, dict) or payload.get('language') != 'c-cpp'
             or payload.get('model') != 'linevul' or payload.get('commit') != commit
@@ -94,6 +114,8 @@ def review_report(payload, commit):
             if not isinstance(item['name'], str) or len(item['name']) > 160:
                 raise ValueError('Invalid source review function name')
             function['name'] = item['name']
+        if 'analyzer_findings' in item:
+            function['analyzer_findings'] = analyzer_findings(item['analyzer_findings'], start, end)
         functions.append(function)
     findings = []
     for item in payload['findings']:

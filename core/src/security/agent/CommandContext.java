@@ -424,6 +424,7 @@ final class CommandContext {
                                    boolean verified, boolean deployed) {
         Advisory advisory = finding == null ? null : finding.advisory();
         String id = advisory == null ? "SCAN" : advisory.cve() == null ? advisory.id() : advisory.cve();
+        var source = event.sourceReview();
         var evaluation = policy.policy().evaluate(new Engine.Event(Map.ofEntries(
             Map.entry("cve", id), Map.entry("package", finding == null ? "project" : finding.dependency().name()),
             Map.entry("affected", finding != null),
@@ -435,8 +436,9 @@ final class CommandContext {
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
             Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
-            Map.entry("source_review", event.sourceReview() != null),
-            Map.entry("source_score", event.sourceReview() == null ? 0.0 : event.sourceReview().score())
+            Map.entry("source_review", source != null),
+            Map.entry("source_score", source == null ? 0.0 : source.score()),
+            Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated())
         )));
         matched.addAll(evaluation.matchedRules());
         suppressed.addAll(evaluation.suppressed());

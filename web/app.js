@@ -841,7 +841,11 @@ function functionCard(item, flagged, threshold) {
   label.append(element('h3', item.name || location));
   if (item.name) label.append(element('p', location, 'secondary'));
   if (item.truncated) label.append(badge('Truncated'));
-  header.append(label, badge(flagged ? 'Needs review' : 'No flagged lines', flagged ? 'warn' : 'neutral'));
+  const findings = item.analyzer_findings ?? [];
+  const badges = element('div', undefined, 'function-badges');
+  if (flagged) badges.append(badge('Needs review', 'warn'));
+  badges.append(badge(findings.length ? 'Corroborated' : 'Model only', findings.length ? 'warn' : 'neutral'));
+  header.append(label, badges);
   const probability = element('div', undefined, 'function-score');
   const score = element('span', 'Model probability', 'secondary');
   probability.append(score, scoreCell(item.probability));
@@ -849,6 +853,14 @@ function functionCard(item, flagged, threshold) {
   node.append(header, probability);
   if (item.suspicious_lines?.length) {
     node.append(element('h4', 'Top suspicious lines'), codeLines(item.suspicious_lines));
+  }
+  if (findings.length) {
+    const list = element('dl', undefined, 'detail-list');
+    for (const finding of findings) {
+      const severity = finding.tool === 'flawfinder' ? 'level ' + finding.severity : finding.severity;
+      list.append(detailRow(`${finding.tool} ${finding.rule_id} · Line ${finding.line} · ${severity}`, finding.message));
+    }
+    node.append(element('h4', 'Static analyzer findings', 'analyzer-heading'), list);
   }
   return node;
 }
@@ -883,7 +895,7 @@ function renderSource() {
   updateBadge('source-count', `${flagged} flagged ${flagged === 1 ? 'line' : 'lines'}`, flagged ? 'warn' : 'neutral');
   const functions = review.functions || [];
   const hasNativeFunctions = functions.length > 0;
-  notice('source-empty', flagged ? '' : hasNativeFunctions ? 'No functions flagged. Scored functions are shown below.' : 'No functions flagged.');
+  notice('source-empty', flagged ? '' : hasNativeFunctions ? 'No ranked lines flagged.' : 'No functions flagged.');
   if (review.skipped_files?.length) {
     $('source-skipped').replaceChildren(...review.skipped_files.map(item =>
       element('li', typeof item === 'string' ? item : [item.file, item.reason].filter(Boolean).join(' · '))));
@@ -900,8 +912,9 @@ function renderSource() {
     return;
   }
   for (const item of [...functions].sort((a, b) => b.probability - a.probability)) {
-    const flaggedFunction = review.findings.some(finding => finding.file === item.file
-      && finding.line >= item.start && finding.line <= item.end);
+    const flaggedFunction = Number.isFinite(review.threshold) && Number.isFinite(item.probability)
+      ? item.probability >= review.threshold
+      : review.findings.some(finding => finding.file === item.file && finding.line >= item.start && finding.line <= item.end);
     list.append(functionCard(item, flaggedFunction, review.threshold));
   }
 }
@@ -930,7 +943,9 @@ const validators = {
     && typeof data.model === 'string' && optionalStrings(data.files)
     && (data.skipped_files === undefined || Array.isArray(data.skipped_files))
     && (data.functions === undefined || records(data.functions, item => typeof item.file === 'string'
-      && (item.suspicious_lines === undefined || records(item.suspicious_lines, hint => Number.isInteger(hint.line))))),
+      && (item.suspicious_lines === undefined || records(item.suspicious_lines, hint => Number.isInteger(hint.line)))
+      && (item.analyzer_findings === undefined || records(item.analyzer_findings, finding => Number.isInteger(finding.line)
+        && [finding.tool, finding.rule_id, finding.severity, finding.message].every(value => typeof value === 'string'))))),
 };
 const endpoints = {
   scan: '/api/report', release: '/api/release', health: '/api/health',

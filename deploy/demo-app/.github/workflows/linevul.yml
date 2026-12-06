@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   source-review:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       PYTHONPATH: .github/guardpolicy-linevul
@@ -30,6 +30,13 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Install static analyzers
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes cppcheck=2.13.0-2ubuntu3
+          python -m pip install 'flawfinder==2.0.20'
+          cppcheck --version
+          flawfinder --version
       - name: Select changed files
         env:
           BEFORE: ${{ github.event.before }}
@@ -100,7 +107,7 @@ jobs:
       - name: Review C and C++ files
         run: |
           head="$(git rev-parse HEAD)"
-          python -m linevul.infer . --files "$RUNNER_TEMP/linevul-files" --commit "$head" --out "$RUNNER_TEMP/source-review.json"
+          python -m linevul.infer . --files "$RUNNER_TEMP/linevul-files" --analyzers --commit "$head" --out "$RUNNER_TEMP/source-review.json"
           python - "$RUNNER_TEMP/source-review.json" <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
           from pathlib import Path
@@ -111,10 +118,14 @@ jobs:
               sys.exit('Source review exceeds the 512 KiB agent import limit.')
           report = json.loads(path.read_text())
           scores = [item['probability'] for item in report['functions']]
+          analyzer_findings = sum(len(item['analyzer_findings']) for item in report['functions'])
+          corroborated = sum(item['probability'] >= report['threshold'] and bool(item['analyzer_findings'])
+                             for item in report['functions'])
           print('### GuardPolicy LineVul')
           print(f"- Commit `{report['commit']}`")
           print(f"- {len(report['files'])} C/C++ files, {len(scores)} functions scored")
           print(f"- {len(report['skipped_files'])} files skipped, {len(report['findings'])} flagged lines")
+          print(f"- {analyzer_findings} analyzer findings in scored functions, {corroborated} corroborated functions at the review threshold")
           if scores:
               print(f"- Highest function probability {max(scores):.6f}")
           PY
