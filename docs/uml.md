@@ -355,8 +355,8 @@ Notes on the diagram.
 
 `AgentCommand` is a sealed interface (command pattern). Each DSL action in `Engine.Action`
 maps to exactly one record through the factory `AgentCommand.from(Action)`. The simple
-commands only record that an action ran. The three release commands delegate to
-`CommandContext`.
+commands only record that an action ran. The staging, promotion, source publishing
+and rollback commands delegate to `CommandContext`.
 
 ```mermaid
 classDiagram
@@ -371,6 +371,7 @@ classDiagram
     stage_patch
     manual_review
     deploy_patch
+    open_fix_pr
     rollback
   }
   class AgentCommand {
@@ -399,6 +400,9 @@ classDiagram
   class Promote {
     <<record>>
   }
+  class OpenFixPr {
+    <<record>>
+  }
   class Rollback {
     <<record>>
   }
@@ -406,6 +410,7 @@ classDiagram
     ~Set~String~ actions
     ~stage() void
     ~promote() void
+    ~openFixPr() void
     ~rollback() void
   }
 
@@ -416,6 +421,7 @@ classDiagram
   AgentCommand <|.. ManualReview
   AgentCommand <|.. ApplyUpdate
   AgentCommand <|.. Promote
+  AgentCommand <|.. OpenFixPr
   AgentCommand <|.. Rollback
   Action ..> AgentCommand : from(action)
   BlockDeployment ..> CommandContext : actions.add("block_deployment")
@@ -425,6 +431,7 @@ classDiagram
   ManualReview ..> CommandContext : actions.add("manual_review")
   ApplyUpdate ..> CommandContext : stage()
   Promote ..> CommandContext : promote()
+  OpenFixPr ..> CommandContext : openFixPr()
   Rollback ..> CommandContext : rollback()
 ```
 
@@ -439,6 +446,7 @@ Action to command mapping (`AgentCommand.from`):
 | `manual_review` | `ManualReview` | records `manual_review` |
 | `stage_patch` | `ApplyUpdate` | `CommandContext.stage()`: stage, test, preflight, rescan, verify |
 | `deploy_patch` | `Promote` | `CommandContext.promote()`: activate, health check, commit or rollback |
+| `open_fix_pr` | `OpenFixPr` | `CommandContext.openFixPr()` sends verification evidence to the GitHub publishing hook after promotion |
 | `rollback` | `Rollback` | `CommandContext.rollback()`: restore baseline |
 
 ## 4. Sequence: webhook alert to promote or rollback
@@ -460,6 +468,7 @@ sequenceDiagram
   participant ST as State and Registry
   participant CC as CommandContext
   participant POL as Engine.Policy
+  participant FIX as Source fix hook
   participant LOG as DecisionLog
 
   GH->>WS: POST /webhook/github (body, X-Hub-Signature-256)
@@ -503,6 +512,13 @@ sequenceDiagram
     end
   else policy blocks
     Note over CC: status blocked, other actions recorded
+  end
+  CC->>PY: close release transaction
+  opt promoted and policy permits open_fix_pr
+    CC->>FIX: OpenFixPr.execute() with verification evidence
+    FIX->>GH: publish manifest commit, open PR, request squash merge
+    FIX-->>CC: source fix outcome
+    Note over CC: promotion remains committed if publishing fails
   end
   CC-->>W: Decision
   W->>ST: state.record(promotedScan) if promoted

@@ -171,7 +171,51 @@ class ReleaseFlowTest {
             decision.deployHooks().getLast());
     }
 
+    @Test void sourceFixReceivesEvidenceAfterTheCommitAndIsInTheDecisionAndReleaseReport() throws Exception {
+        var scenario = new Scenario();
+        scenario.hook = fakeHook("none", "open");
+        var alert = new WebhookAlert("npm", "pkg", List.of("CVE-2024-5678"), 72L);
+        var decision = scenario.run(policy(), alert, true);
+        assertEquals("promoted", decision.status());
+        assertEquals("candidate", decision.activeRelease());
+        assertEquals(List.of("deploy_patch", "open_fix_pr"),
+            decision.actions().subList(decision.actions().size() - 2, decision.actions().size()));
+        assertEquals(new Decision.SourceFix("open", 12L, "https://github.com/demo/shop/pull/12", "Ready"),
+            decision.sourceFix());
+        var evidence = com.google.gson.JsonParser.parseString(
+            Files.readString(workspace.resolve("source-evidence.json"))).getAsJsonObject();
+        assertEquals(72, evidence.getAsJsonObject("alert").get("number").getAsInt());
+        assertEquals("2", evidence.getAsJsonArray("changes").get(0).getAsJsonObject().get("to").getAsString());
+        assertTrue(evidence.get("activation_healthy").getAsBoolean());
+        assertTrue(evidence.get("scans_complete").getAsBoolean());
+        assertTrue(Files.readString(scenario.project.resolve("release-result.json")).contains("\"source_fix\""));
+        assertTrue(Files.readString(scenario.log).contains("\"sourceFix\""));
+    }
+
+    @Test void sourceFailureKeepsCommittedReleaseAndRollbackSkipsSourceFix() throws Exception {
+        var failed = new Scenario();
+        failed.hook = fakeHook("none", "failed");
+        var decision = failed.run(policy(), null, true);
+        assertEquals("promoted", decision.status());
+        assertEquals("candidate", decision.activeRelease());
+        assertEquals("failed", decision.sourceFix().status());
+        assertFalse(failed.calls.contains("rollback"));
+
+        Files.delete(workspace.resolve("source-evidence.json"));
+        var rollback = new Scenario();
+        rollback.hook = fakeHook("health", "open");
+        decision = rollback.run(policy(), null, true);
+        assertEquals("rolled_back", decision.status());
+        assertNull(decision.sourceFix());
+        assertFalse(decision.actions().contains("open_fix_pr"));
+        assertFalse(Files.exists(workspace.resolve("source-evidence.json")));
+    }
+
     private DeployHook fakeHook(String failure) throws IOException {
+        return fakeHook(failure, null);
+    }
+
+    private DeployHook fakeHook(String failure, String sourceStatus) throws IOException {
         Path script = workspace.resolve("fake-hook.sh");
         Files.writeString(script, """
             printf '%s %s %s\n' "$1" "$GUARDPOLICY_BASELINE" "$GUARDPOLICY_CANDIDATE"
@@ -182,6 +226,17 @@ class ReleaseFlowTest {
         for (String step : List.of("test", "build", "start", "preflight", "activate", "health", "rollback")) {
             config.put(step, Map.of("command", List.of("/bin/sh", script.toString(), step, failure),
                 "timeoutSeconds", step.equals("preflight") && failure.equals("timeout") ? 1 : 5));
+        }
+        if (sourceStatus != null) {
+            Path sourceScript = workspace.resolve("source.sh");
+            Files.writeString(sourceScript, """
+                set -eu
+                test -f "$1/commit-closed"
+                cat > "$1/source-evidence.json"
+                printf '{"status":"%s","number":12,"url":"https://github.com/demo/shop/pull/12","message":"Ready"}' "$2"
+                """);
+            config.put("source_fix", Map.of("command", List.of("/bin/sh", sourceScript.toString(),
+                workspace.toString(), sourceStatus), "timeoutSeconds", 5));
         }
         Path file = workspace.resolve("hook.json");
         Files.writeString(file, new Gson().toJson(config));
@@ -205,6 +260,7 @@ class ReleaseFlowTest {
         ProjectSecurityState.Health finalHealth;
         final Path project = workspace.resolve("store");
         final Path inventory = workspace.resolve("candidate").resolve("scan");
+        final Path log = workspace.resolve(UUID.randomUUID() + ".json");
 
         Decision run(Engine.ParseResult policy, WebhookAlert alert, boolean sandbox) throws Exception {
             AdvisorySource source = request -> {
@@ -223,20 +279,27 @@ class ReleaseFlowTest {
                 assertEquals(Set.of(BASE), approved);
                 calls.add("stage");
                 return new RemediationTool.ReleaseTransaction() {
+                    private boolean committed;
                     @Override public String candidateName() { return "candidate"; }
                     @Override public Path inventoryPath() { return inventory; }
                     @Override public boolean test() { calls.add("test"); return tests; }
                     @Override public boolean preflight() { calls.add("preflight"); return preflight; }
                     @Override public void activate() { calls.add("activate"); }
                     @Override public boolean health() { calls.add("health"); return healthy; }
-                    @Override public void commit() { calls.add("commit"); }
+                    @Override public void commit() {
+                        calls.add("commit");
+                        committed = true;
+                    }
                     @Override public void rollback() { calls.add("rollback"); }
-                    @Override public void close() { calls.add("close"); }
+                    @Override public void close() throws IOException {
+                        calls.add("close");
+                        if (committed) Files.writeString(workspace.resolve("commit-closed"), "");
+                    }
                 };
             };
             Files.createDirectories(project);
             try (var supervisor = new AgentSupervisor(List.of(project), policy, source, sandbox ? updater : null,
-                    false, workspace.resolve(UUID.randomUUID() + ".json"), hook)) {
+                    false, log, hook)) {
                 var result = alert == null ? supervisor.scanNow(project) : supervisor.webhook(project, alert);
                 var decision = result.get(5, TimeUnit.SECONDS);
                 finalHealth = supervisor.health(project);

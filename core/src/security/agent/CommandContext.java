@@ -48,6 +48,7 @@ final class CommandContext {
     private Boolean testsPassed;
     private Boolean preflightPassed;
     private Boolean activationHealthy;
+    private Decision.SourceFix sourceFix;
 
     /**
      * Starts the command state for one observation.
@@ -145,7 +146,8 @@ final class CommandContext {
 
     private Decision decision() {
         return new Decision(event.project().toString(), event.source(), Instant.now().toString(), status,
-            List.copyOf(matched), actions.stream().map(Action::name).toList(), suppressed, paths, active, hookResults);
+            List.copyOf(matched), actions.stream().map(Action::name).toList(), suppressed, paths, active, hookResults,
+            sourceFix);
     }
 
     /**
@@ -184,6 +186,7 @@ final class CommandContext {
                 suppressed.add("stage_patch: no verified finding matches the webhook");
                 return;
             }
+            boolean publishSource = false;
             try (var transaction = updater.stage(event, Set.copyOf(approved))) {
                 var staged = new ReleaseHistory(event.activeRelease());
                 staged.stage(transaction.candidateName());
@@ -210,6 +213,7 @@ final class CommandContext {
                 if (approval.actions().contains(Action.deploy_patch)) {
                     verifiedCandidate = candidate;
                     new AgentCommand.Promote().execute(this);
+                    publishSource = approval.actions().contains(Action.open_fix_pr);
                 } else {
                     status = "blocked";
                     for (var action : approval.actions()) {
@@ -220,6 +224,8 @@ final class CommandContext {
                 release = null;
                 history = null;
             }
+            if (publishSource && status.equals("promoted") && hook != null && hook.hasSourceFix())
+                AgentCommand.from(Action.open_fix_pr).execute(this);
         } finally {
             assert checkRep();
         }
@@ -314,6 +320,38 @@ final class CommandContext {
     }
 
     /**
+     * Publishes dependency manifests from the committed release with its verification evidence.
+     * @throws InterruptedException on cancellation
+     * Precondition: called after promotion closes the release transaction.
+     * Postcondition: the source outcome is recorded and the live release state is unchanged.
+     */
+    void openFixPr() throws InterruptedException {
+        assert status.equals("promoted") && release == null && hook.hasSourceFix();
+        record(Action.open_fix_pr);
+        var evidence = new LinkedHashMap<String, Object>();
+        evidence.put("alert", event.alert());
+        evidence.put("changes", dependencyChanges());
+        evidence.put("cleared", findingKeys(event));
+        evidence.put("tests_passed", testsPassed);
+        evidence.put("preflight_passed", preflightPassed);
+        evidence.put("activation_healthy", activationHealthy);
+        evidence.put("scans_complete", coverage && verifiedCandidate.complete());
+        evidence.put("remaining_findings", verifiedCandidate.findings().size());
+        try {
+            var result = hook.sourceFix(event.project(), event.activeRelease(), active, new Gson().toJson(evidence));
+            if (result.status().equals("passed")) {
+                sourceFix = new Gson().fromJson(result.output(), Decision.SourceFix.class);
+                if (sourceFix != null && Set.of("merged", "open", "queued", "closed", "already_fixed", "failed")
+                        .contains(sourceFix.status())) return;
+            }
+            sourceFix = new Decision.SourceFix("failed", null, null, result.status().equals("timed_out")
+                ? "Source fix command timed out." : "Source fix command returned no valid result.");
+        } catch (RuntimeException error) {
+            sourceFix = new Decision.SourceFix("failed", null, null, "Source fix command returned no valid result.");
+        }
+    }
+
+    /**
      * Publishes the latest live release outcome in the dashboard's existing report format.
      * @param decision published decision for this observation
      * @throws IOException if the report cannot be written
@@ -325,17 +363,6 @@ final class CommandContext {
         var after = candidateScan == null ? Set.<List<String>>of() : findingKeys(candidateScan);
         var removed = new LinkedHashSet<>(before);
         removed.removeAll(after);
-        var changes = new ArrayList<Map<String, String>>();
-        if (candidateScan != null) {
-            event.inventory().versions().forEach((key, oldVersions) -> {
-                var newVersions = candidateScan.inventory().versions().get(key);
-                if (oldVersions.size() == 1 && newVersions != null && newVersions.size() == 1
-                        && !oldVersions.equals(newVersions)) {
-                    changes.add(Map.of("ecosystem", key.ecosystem(), "package", key.name(),
-                        "from", oldVersions.iterator().next(), "to", newVersions.iterator().next()));
-                }
-            });
-        }
         var report = new LinkedHashMap<String, Object>();
         report.put("status", decision.status());
         report.put("timestamp", decision.timestamp());
@@ -347,7 +374,8 @@ final class CommandContext {
         report.put("scans_complete", candidateScan != null && candidateScan.complete() && coverage);
         report.put("removed_findings", candidateScan == null ? List.of() : removed);
         report.put("remaining_findings", after);
-        report.put("update_evidence", Map.of("scope", "Live deployment", "changes", changes,
+        if (decision.sourceFix() != null) report.put("source_fix", decision.sourceFix());
+        report.put("update_evidence", Map.of("scope", "Live deployment", "changes", dependencyChanges(),
             "before_advisories", before.size(), "after_advisories", after.size()));
         Path output = event.project().resolve("release-result.json");
         Path temporary = Files.createTempFile(event.project(), ".release-", ".json");
@@ -357,6 +385,21 @@ final class CommandContext {
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    private List<Map<String, String>> dependencyChanges() {
+        var changes = new ArrayList<Map<String, String>>();
+        if (candidateScan != null) {
+            event.inventory().versions().forEach((key, oldVersions) -> {
+                var newVersions = candidateScan.inventory().versions().get(key);
+                if (oldVersions.size() == 1 && newVersions != null && newVersions.size() == 1
+                        && !oldVersions.equals(newVersions)) {
+                    changes.add(Map.of("ecosystem", key.ecosystem(), "package", key.name(),
+                        "from", oldVersions.iterator().next(), "to", newVersions.iterator().next()));
+                }
+            });
+        }
+        return changes;
     }
 
     private static Set<List<String>> findingKeys(ScanEvent scan) {

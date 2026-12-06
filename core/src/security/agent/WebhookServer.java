@@ -172,7 +172,7 @@ public final class WebhookServer implements AutoCloseable {
                 }
                 var alertEvent = alertEvent(repository, action, alert);
                 return dispatch(delivery.toLowerCase(Locale.ROOT), new Receipt(digest, alertEvent), project,
-                    new WebhookAlert(ecosystem, name, identifiers));
+                    new WebhookAlert(ecosystem, name, identifiers, alertEvent == null ? null : alertEvent.number()));
             } catch (RejectedExecutionException error) {
                 return 503;
             } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException error) {

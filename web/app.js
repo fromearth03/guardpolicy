@@ -583,9 +583,9 @@ function renderReleaseChanges(release) {
   }
 }
 
-function step(title, state, description, time) {
+function step(title, state, description, time, link) {
   const tones = {Passed: 'good', Recorded: 'good', Staged: 'good', Failed: 'critical', Incomplete: 'warn',
-    Skipped: 'neutral', 'Not recorded': 'neutral'};
+    Merged: 'good', 'Already fixed': 'good', Skipped: 'neutral', 'Not recorded': 'neutral'};
   const tone = tones[state] || 'neutral';
   const row = element('li', undefined, 'pipeline-step');
   const symbol = element('span', undefined, 'step-icon');
@@ -596,9 +596,29 @@ function step(title, state, description, time) {
   const body = element('div', undefined, 'step-body');
   const date = timestamp(time);
   date.className = 'step-time secondary';
-  body.append(heading, element('p', description, 'secondary'), date);
+  const detail = element('p', description, 'secondary');
+  if (link) detail.prepend(link, ' · ');
+  body.append(heading, detail, date);
   row.append(symbol, body);
   return row;
+}
+
+function sourceFixStep(release) {
+  const fix = release.source_fix;
+  if (!fix) return step('Source fix', release.status === 'promoted' ? 'Not recorded' : 'Skipped',
+    release.status === 'promoted' ? 'No source publishing result is available.' : 'Source publishing requires a promotion.');
+  const states = new Map([
+    ['merged', 'Merged'], ['already_fixed', 'Already fixed'], ['open', 'Open'], ['queued', 'Queued'],
+    ['closed', 'Closed'], ['failed', 'Failed'],
+  ]);
+  let link;
+  if (Number.isSafeInteger(fix.number) && fix.number > 0 &&
+      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(fix.url) &&
+      fix.url.endsWith('/' + fix.number)) {
+    link = element('a', 'PR #' + fix.number, 'advisory-link');
+    link.href = fix.url;
+  }
+  return step('Source fix', states.get(fix.status) || 'Not recorded', fix.message, release.timestamp, link);
 }
 
 function checkState(result, failure = 'Failed') {
@@ -668,6 +688,7 @@ function renderRemediation() {
       'Preflight health: ' + preflight + ' · Post-activation health: ' + activated),
     step('Rescan', rescan, `Coverage: ${rescan} · ${release.removed_findings.length} cleared · ${release.remaining_findings.length} remaining`),
     step(finalTitle, finalState, finalEvidence, release.timestamp),
+    sourceFixStep(release),
   );
 }
 

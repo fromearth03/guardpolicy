@@ -16,7 +16,7 @@ import security.model.Decision.HookResult;
  */
 public final class DeployHook {
     private static final int OUTPUT_LIMIT = 8192;
-    private enum Step { test, build, start, preflight, activate, health, rollback }
+    private enum Step { test, build, start, preflight, activate, health, rollback, source_fix }
     private record Command(List<String> args, int timeoutSeconds) { }
     private final Map<Step, Command> commands;
 
@@ -26,7 +26,8 @@ public final class DeployHook {
     }
 
     private boolean checkRep() {
-        return commands.size() == Step.values().length && commands.values().stream().allMatch(command ->
+        return Arrays.stream(Step.values()).allMatch(step -> step == Step.source_fix || commands.containsKey(step))
+            && commands.values().stream().allMatch(command ->
             !command.args().isEmpty() && Path.of(command.args().getFirst()).isAbsolute()
                 && command.timeoutSeconds() > 0 && command.timeoutSeconds() <= 300);
     }
@@ -42,8 +43,9 @@ public final class DeployHook {
         try (var reader = Files.newBufferedReader(file)) {
             var config = JsonParser.parseReader(reader).getAsJsonObject();
             var commands = new EnumMap<Step, Command>(Step.class);
-            if (config.size() != Step.values().length) throw new IllegalArgumentException("Unexpected steps");
+            for (String name : config.keySet()) Step.valueOf(name);
             for (Step step : Step.values()) {
+                if (step == Step.source_fix && !config.has(step.name())) continue;
                 var entry = config.getAsJsonObject(step.name());
                 var parts = new ArrayList<String>();
                 for (var argument : entry.getAsJsonArray("command")) {
@@ -76,8 +78,35 @@ public final class DeployHook {
      * Postcondition: a timed-out or cancelled process and its known descendants are terminated.
      */
     HookResult run(String step, Path store, String baseline, String candidate) throws InterruptedException {
+        return run(Step.valueOf(step), store, baseline, candidate, null);
+    }
+
+    /**
+     * Checks for the optional source repository command.
+     * @return whether source fix publishing is configured
+     * Postcondition: the hook configuration is unchanged.
+     */
+    boolean hasSourceFix() { return commands.containsKey(Step.source_fix); }
+
+    /**
+     * Sends verification evidence to the fixed source publishing command on standard input.
+     * @param store project release store
+     * @param baseline original active release name
+     * @param candidate committed release name
+     * @param evidence JSON with the scan and release check results
+     * @return the bounded command outcome
+     * @throws InterruptedException on cancellation
+     * Precondition: source fix publishing is configured and the candidate is committed.
+     * Postcondition: a timed-out process is terminated.
+     */
+    HookResult sourceFix(Path store, String baseline, String candidate, String evidence) throws InterruptedException {
+        return run(Step.source_fix, store, baseline, candidate, evidence.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private HookResult run(Step step, Path store, String baseline, String candidate, byte[] input)
+            throws InterruptedException {
         assert checkRep();
-        var command = commands.get(Step.valueOf(step));
+        var command = commands.get(step);
         var builder = new ProcessBuilder(command.args()).redirectErrorStream(true);
         builder.environment().remove("GUARDPOLICY_WEBHOOK_SECRET");
         builder.environment().put("GUARDPOLICY_RELEASE_STORE", store.toString());
@@ -89,7 +118,15 @@ public final class DeployHook {
         String status;
         try {
             process = builder.start();
-            process.getOutputStream().close();
+            var stdin = process.getOutputStream();
+            if (input == null) stdin.close();
+            else Thread.startVirtualThread(() -> {
+                try (stdin) {
+                    stdin.write(input);
+                } catch (IOException ignored) {
+                    // The exit status also covers a child that stops reading input.
+                }
+            });
             var stream = process.getInputStream();
             Thread.startVirtualThread(() -> {
                 try (stream) {
@@ -113,7 +150,7 @@ public final class DeployHook {
                 status = "timed_out";
             }
         } catch (IOException error) {
-            return new HookResult(step, "failed", error.toString());
+            return new HookResult(step.name(), "failed", error.toString());
         } finally {
             if (process != null && process.isAlive()) {
                 process.descendants().forEach(ProcessHandle::destroyForcibly);
@@ -125,6 +162,6 @@ public final class DeployHook {
         byte[] captured = output.toByteArray();
         String message = new String(captured, 0, Math.min(captured.length, OUTPUT_LIMIT), StandardCharsets.UTF_8);
         if (captured.length > OUTPUT_LIMIT) message += "\n[output truncated]";
-        return new HookResult(step, status, message.strip());
+        return new HookResult(step.name(), status, message.strip());
     }
 }

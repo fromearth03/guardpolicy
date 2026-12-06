@@ -4,6 +4,9 @@ set -eu
 : "${GP_HOST_STATE:?Set GP_HOST_STATE to the host path of state}"
 mkdir -p /state/reports
 /opt/guardpolicy/deploy/bin/initialize.sh
+if [ "${GP_HOOK_SYNC:-1}" = 1 ]; then
+    python3 -m agent.hook_sync &
+fi
 log=$(mktemp /state/reports/agent-events-XXXXXXXX.json)
 # DecisionLog requires a fresh path. mktemp reserved the unique name.
 rm "$log"

@@ -125,6 +125,8 @@ public final class Engine {
         manual_review,
         /** Promote a verified candidate release. */
         deploy_patch,
+        /** Publish the committed release's dependency fix in its source repository. */
+        open_fix_pr,
         /** Restore the prior release after a failed activation. */
         rollback
     }
@@ -217,6 +219,8 @@ public final class Engine {
                 commands.remove(Action.deploy_patch);
                 suppressed.add("deploy_patch: verification incomplete or a blocking action takes priority");
             }
+            if (!commands.contains(Action.deploy_patch) && commands.remove(Action.open_fix_pr))
+                suppressed.add("open_fix_pr: verified promotion required");
             if (commands.contains(Action.rollback) && !flag(event, "candidate_deployed")) {
                 commands.remove(Action.rollback);
                 suppressed.add("rollback: no deployed candidate exists");

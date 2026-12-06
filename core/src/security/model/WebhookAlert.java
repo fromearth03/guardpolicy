@@ -10,15 +10,17 @@ import java.util.Objects;
  * @param ecosystem OSV ecosystem, or empty when unsupported
  * @param packageName package reported by GitHub
  * @param advisoryIds GitHub advisory identifiers
+ * @param number Dependabot alert number, or null when absent
  */
-public record WebhookAlert(String ecosystem, String packageName, List<String> advisoryIds) {
+public record WebhookAlert(String ecosystem, String packageName, List<String> advisoryIds, Long number) {
     /**
      * Captures webhook identity.
      * @param ecosystem nonnull ecosystem
      * @param packageName nonblank package name
      * @param advisoryIds nonempty list of identifiers
+     * @param number positive Dependabot alert number, or null when absent
      * @throws NullPointerException if any component or identifier is null
-     * @throws IllegalArgumentException if the package or identifier list is empty
+     * @throws IllegalArgumentException if the package or identifier list is empty or the number is invalid
      * Postcondition: inputs cannot alter captured identity.
      */
     public WebhookAlert {
@@ -27,6 +29,18 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
         advisoryIds = List.copyOf(advisoryIds);
         if (packageName.isBlank() || advisoryIds.isEmpty())
             throw new IllegalArgumentException("Webhook package and advisory IDs are required");
+        if (number != null && number < 1) throw new IllegalArgumentException("Expected a positive alert number");
+    }
+
+    /**
+     * Captures webhook identity when an alert number is unavailable.
+     * @param ecosystem nonnull ecosystem
+     * @param packageName nonblank package name
+     * @param advisoryIds nonempty list of identifiers
+     * Postcondition: inputs cannot alter captured identity.
+     */
+    public WebhookAlert(String ecosystem, String packageName, List<String> advisoryIds) {
+        this(ecosystem, packageName, advisoryIds, null);
     }
 
     /**

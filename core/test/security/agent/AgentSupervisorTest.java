@@ -116,6 +116,7 @@ class AgentSupervisorTest {
         byte[] secret = "test-only-secret-test-only-secret-".getBytes(UTF_8);
         String payload = """
             {"action":"created","repository":{"full_name":"owner/project"},"alert":{
+              "number":17,
               "dependency":{"package":{"ecosystem":"npm","name":"dependency"}},
               "security_advisory":{"ghsa_id":"GHSA-aaaa-bbbb-cccc"}}}
             """;
@@ -149,6 +150,7 @@ class AgentSupervisorTest {
             assertEquals(project, event.project());
             assertEquals(ScanEvent.Source.WEBHOOK, event.source());
             assertEquals("dependency", event.alert().packageName());
+            assertEquals(17L, event.alert().number());
             assertEquals(204, webhook.accept(body, signature(secret, body), "dependabot_alert", UUID.randomUUID().toString()));
             assertNull(seen.poll(150, TimeUnit.MILLISECONDS));
         }

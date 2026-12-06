@@ -5,5 +5,6 @@
   "preflight": {"command": ["/opt/guardpolicy/deploy/bin/health.sh", "candidate"], "timeoutSeconds": 25},
   "activate": {"command": ["/opt/guardpolicy/deploy/bin/switch.sh"], "timeoutSeconds": 25},
   "health": {"command": ["/opt/guardpolicy/deploy/bin/health.sh"], "timeoutSeconds": 25},
-  "rollback": {"command": ["/opt/guardpolicy/deploy/bin/rollback.sh"], "timeoutSeconds": 50}
+  "rollback": {"command": ["/opt/guardpolicy/deploy/bin/rollback.sh"], "timeoutSeconds": 50},
+  "source_fix": {"command": ["/usr/bin/python3", "-m", "agent.source_fix"], "timeoutSeconds": 85}
 }

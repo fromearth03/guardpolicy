@@ -66,6 +66,23 @@ class EngineRecoveryTest {
         assertEquals(List.of(Engine.Action.rollback), custom.evaluate(event(true)).actions());
     }
 
+    @Test void sourceFixRequiresPermissionToPromote() throws Exception {
+        var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
+        assertEquals(10, policy.size());
+        var inputs = new java.util.HashMap<>(event(false).values());
+        inputs.put("cvss", 0.0);
+        inputs.put("tests_passed", true);
+        inputs.put("health_ok", true);
+        inputs.put("patch_verified", true);
+        var verified = new Engine.Event(inputs);
+        assertTrue(policy.evaluate(verified).actions().containsAll(
+            List.of(Engine.Action.deploy_patch, Engine.Action.open_fix_pr)));
+        var sourceOnly = Engine.parse("RULE \"source\" WHEN affected == true THEN open_fix_pr;");
+        assertTrue(sourceOnly.evaluate(verified).actions().isEmpty());
+        inputs.put("scan_ok", false);
+        assertFalse(policy.evaluate(new Engine.Event(inputs)).actions().contains(Engine.Action.open_fix_pr));
+    }
+
     private static Engine.Event event(boolean deployed) {
         return new Engine.Event(Map.ofEntries(
             Map.entry("cve", "CVE-2024-1234"), Map.entry("package", "example"),
