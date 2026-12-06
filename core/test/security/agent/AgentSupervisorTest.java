@@ -154,6 +154,104 @@ class AgentSupervisorTest {
         }
     }
 
+    /*
+     * Testing strategy: concurrent distinct alert numbers, repeated delivery IDs, repeated
+     * signed bodies under fresh delivery IDs, and the same alert with different signed
+     * metadata. Check one accepted response and one processed scan per alert across ten
+     * rounds, plus the same numeric ID in two repos and successive reopen events.
+     */
+    @Test void concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce() throws Exception {
+        int alertsPerRound = 4;
+        int deliveriesPerAlert = 4;
+        int concurrentDeliveries = alertsPerRound * deliveriesPerAlert;
+        int rounds = 10;
+        Path project = temporary.resolve("project");
+        var expected = new HashMap<String, Integer>();
+        var accepted = new HashMap<String, Integer>();
+        var scanned = new ConcurrentHashMap<String, Integer>();
+        AdvisorySource scanner = request -> {
+            if (request.source() == ScanEvent.Source.WEBHOOK)
+                scanned.merge(request.alert().advisoryIds().getFirst(), 1, Integer::sum);
+            return event(request, Instant.EPOCH);
+        };
+        byte[] secret = "test-only-secret-test-only-secret-".getBytes(UTF_8);
+        try (var supervisor = new AgentSupervisor(List.of(project), policy(), scanner, null, false,
+                temporary.resolve("parallel-webhooks.json"));
+             var pool = Executors.newFixedThreadPool(concurrentDeliveries)) {
+            var webhook = new WebhookServer.Dispatcher(secret, Map.of("owner/project", project), supervisor);
+            for (int round = 0; round < rounds; round++) {
+                var ready = new CountDownLatch(concurrentDeliveries);
+                var start = new CountDownLatch(1);
+                var attempts = new ArrayList<DeliveryAttempt>();
+                try {
+                    for (int index = 1; index <= alertsPerRound; index++) {
+                        int number = round * alertsPerRound + index;
+                        String advisoryId = advisoryId(number);
+                        expected.put(advisoryId, 1);
+                        for (int copy = 0; copy < deliveriesPerAlert; copy++) {
+                            byte[] body = dependabotBody("owner/project", "created", number,
+                                "2026-01-01T00:00:00Z", copy == 3 ? "another-sender" : "sender");
+                            String signed = signature(secret, body);
+                            String delivery = new UUID(0, number * deliveriesPerAlert + Math.max(1, copy)).toString();
+                            attempts.add(new DeliveryAttempt(advisoryId, pool.submit(() -> {
+                                ready.countDown();
+                                assertTrue(start.await(5, TimeUnit.SECONDS), "Start gate did not open");
+                                return webhook.accept(body, signed, "dependabot_alert", delivery);
+                            })));
+                        }
+                    }
+                    assertTrue(ready.await(5, TimeUnit.SECONDS), "Senders did not all reach the start gate");
+                } finally {
+                    start.countDown();
+                }
+                for (var attempt : attempts) {
+                    int status = attempt.response().get(5, TimeUnit.SECONDS);
+                    assertTrue(status == 202 || status == 204, "Unexpected webhook response: " + status);
+                    if (status == 202) accepted.merge(attempt.advisoryId(), 1, Integer::sum);
+                }
+            }
+            // The scheduled scan sits behind every accepted webhook in the same FIFO.
+            supervisor.scanNow(project).get(10, TimeUnit.SECONDS);
+            assertAll(
+                () -> assertEquals(expected, accepted, "Accepted deliveries per alert"),
+                () -> assertEquals(expected, scanned, "Completed webhook scans per alert"),
+                () -> assertEquals(expected.size() + 1, supervisor.completed(), "Decisions including the final scan"));
+        }
+    }
+
+    @Test void alertDeduplicationIsScopedToTheRepositoryAndReopenEvent() throws Exception {
+        Path one = temporary.resolve("one");
+        Path two = temporary.resolve("two");
+        byte[] secret = "test-only-secret-test-only-secret-".getBytes(UTF_8);
+        try (var supervisor = new AgentSupervisor(List.of(one, two), policy(), request -> event(request, Instant.EPOCH),
+                null, false, temporary.resolve("alert-lifecycle.json"))) {
+            var webhook = new WebhookServer.Dispatcher(secret, Map.of("owner/one", one, "owner/two", two), supervisor);
+            assertEquals(202, deliver(webhook, secret, "owner/one", "created", "2026-01-01T00:00:00Z", "first"));
+            assertEquals(202, deliver(webhook, secret, "owner/two", "created", "2026-01-01T00:00:00Z", "first"));
+            assertEquals(202, deliver(webhook, secret, "owner/one", "reopened", "2026-01-02T00:00:00Z", "first"));
+            assertEquals(204, deliver(webhook, secret, "owner/one", "reopened", "2026-01-02T00:00:00Z", "second"));
+            assertEquals(202, deliver(webhook, secret, "owner/one", "reopened", "2026-01-03T00:00:00Z", "first"));
+        }
+    }
+
+    private record DeliveryAttempt(String advisoryId, Future<Integer> response) {}
+
+    private static int deliver(WebhookServer.Dispatcher webhook, byte[] secret, String repository, String action,
+                               String updated, String sender) throws Exception {
+        byte[] body = dependabotBody(repository, action, 1, updated, sender);
+        return webhook.accept(body, signature(secret, body), "dependabot_alert", UUID.randomUUID().toString());
+    }
+
+    private static byte[] dependabotBody(String repository, String action, int number, String updated, String sender) {
+        return """
+            {"action":"%s","repository":{"full_name":"%s"},"alert":{"number":%s,"updated_at":"%s",
+              "dependency":{"package":{"ecosystem":"npm","name":"dependency"}},
+              "security_advisory":{"cve_id":"%s"}},"sender":{"login":"%s"}}
+            """.formatted(action, repository, number, updated, advisoryId(number), sender).getBytes(UTF_8);
+    }
+
+    private static String advisoryId(int number) { return "CVE-2026-" + (1000 + number); }
+
     private static String signature(byte[] secret, byte[] body) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret, "HmacSHA256"));
