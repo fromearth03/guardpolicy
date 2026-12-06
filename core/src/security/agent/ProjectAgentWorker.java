@@ -9,9 +9,15 @@ import security.Engine;
 import security.model.*;
 
 /**
- * Thread safety argument: one consumer owns project operations. Producers publish immutable
- * requests and observations through the thread-safe queue. Submission and shutdown synchronize
- * on the same monitor, and exposed project state manages its own lock.
+ * AF: one project has security state and a FIFO of pending scans or completed observations.
+ * Open workers accept requests. Each queued future represents one unpublished decision.
+ * RI: the project path is absolute and normalized, required collaborators are nonnull, and
+ * each of at most 256 queued entries contains one input for this project and a result future.
+ * Safety from rep exposure: inputs are immutable, callers receive copies of result futures,
+ * and the worker exposes only the project's health value.
+ * Thread safety argument: one consumer owns project operations. The queue publishes inputs to
+ * the consumer and supplies locked snapshots. The worker monitor guards admission, shutdown
+ * and invariant checks. Project state, the registry and the log synchronize their own data.
  */
 final class ProjectAgentWorker {
     private static final int MAX_QUEUED = 256;
@@ -29,6 +35,12 @@ final class ProjectAgentWorker {
     // Thread safety argument: immutable inputs are published with a thread-safe future.
     private record Work(ScanRequest request, ScanEvent observation, CompletableFuture<Decision> result) {
         private ScanEvent.Source source() { return request == null ? observation.source() : request.source(); }
+
+        private boolean isFor(Path project) {
+            return request == null
+                ? observation != null && project.equals(observation.project())
+                : observation == null && project.equals(request.project());
+        }
     }
 
     /**
@@ -52,6 +64,21 @@ final class ProjectAgentWorker {
         this.updater = updater;
         this.exposed = exposed;
         state = new ProjectSecurityState(project);
+        synchronized (this) {
+            assert checkRep();
+        }
+    }
+
+    private boolean checkRep() {
+        assert Thread.holdsLock(this);
+        if (project == null || !project.isAbsolute() || !project.equals(project.normalize())
+                || state == null || registry == null || log == null || policy == null || scanner == null)
+            return false;
+        Work[] queued = queue.toArray(Work[]::new);
+        for (Work work : queued) {
+            if (work.result() == null || !work.isFor(project)) return false;
+        }
+        return queued.length <= MAX_QUEUED;
     }
 
     /**
@@ -60,33 +87,57 @@ final class ProjectAgentWorker {
      * @param observation completed scan to evaluate, or null
      * @return future completed after the decision is logged
      * @throws RejectedExecutionException if the worker is closed or the queue holds 256 items
+     * @throws IllegalArgumentException if the work has other than one input for this project
+     * Precondition: the sole input belongs to this project.
      * Postcondition: the work is visible to the consumer thread.
      */
     synchronized CompletableFuture<Decision> enqueue(ScanRequest request, ScanEvent observation) {
-        var result = new CompletableFuture<Decision>();
-        if (!open || !queue.offer(new Work(request, observation, result)))
-            throw new RejectedExecutionException("Project queue full or closed: " + project);
-        return result.copy();
+        assert checkRep();
+        try {
+            var result = new CompletableFuture<Decision>();
+            var work = new Work(request, observation, result);
+            if (!work.isFor(project)) throw new IllegalArgumentException("Expected one input for " + project);
+            if (!open || !queue.offer(work))
+                throw new RejectedExecutionException("Project queue full or closed: " + project);
+            return result.copy();
+        } finally {
+            assert checkRep();
+        }
     }
 
     /**
      * Stops accepting work. The consumer drains the queue and then exits.
      * Postcondition: later calls to enqueue are rejected.
      */
-    synchronized void stop() { open = false; }
+    synchronized void stop() {
+        assert checkRep();
+        open = false;
+        assert checkRep();
+    }
+
     private synchronized boolean hasWork() { return open || !queue.isEmpty(); }
+
     /**
-     * Exposes the thread-safe health state.
-     * @return the project's security state
+     * Reads the project's current health.
+     * @return health as of the latest accepted observation
+     * Precondition: the worker has been constructed.
      * Postcondition: the worker is unchanged.
      */
-    ProjectSecurityState state() { return state; }
+    synchronized ProjectSecurityState.Health health() {
+        assert checkRep();
+        var health = state.health();
+        assert checkRep();
+        return health;
+    }
 
     /**
      * Consumer loop: polls the queue every 200 ms, processes one item at a time and exits when closed and empty.
      * Precondition: called by exactly one thread. Postcondition: queued items left at exit complete exceptionally.
      */
     void run() {
+        synchronized (this) {
+            assert checkRep();
+        }
         try {
             while (hasWork()) {
                 Work work = queue.poll(200, TimeUnit.MILLISECONDS);
@@ -105,6 +156,9 @@ final class ProjectAgentWorker {
             Work work;
             while ((work = queue.poll()) != null)
                 work.result().completeExceptionally(new CancellationException("Worker stopped"));
+            synchronized (this) {
+                assert checkRep();
+            }
         }
     }
 

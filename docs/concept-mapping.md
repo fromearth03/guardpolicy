@@ -10,7 +10,7 @@ Run the checks with:
 
 ```bash
 bash scripts/build-core.sh
-bash scripts/test-core.sh            # 28 JUnit tests, assertions enabled
+bash scripts/test-core.sh            # 38 JUnit tests, assertions enabled
 python3 -m unittest discover -s tests
 ```
 
@@ -108,15 +108,15 @@ How, by partition and boundary:
 | Release history | new, staged, active, committed, rolled back, illegal transitions | `ModelTest.java:108` |
 | Policy parsing | valid, syntax error, lexical error, unknown field, duplicate name, no rules, 48 versus 49 nested `NOT` operators, 10,000 operators | `EngineRecoveryTest.java:19, 34, 40, 48` |
 | Policy evaluation | safe versus suppressed deployment, rollback with and without a candidate | `EngineRecoveryTest.java:59` |
+| Deployment thresholds | the adjacent doubles below and above CVSS 7, CVSS 9 and EPSS 0.7, plus each exact threshold | `DeploymentPolicyBoundaryTest` |
 | Release flow | healthy commit, failed health check, lost coverage, remaining findings, incomplete scan, webhook that matches or does not match | `ReleaseFlowTest.java:30, 42, 54, 67, 87, 112` |
 | Agent | concurrent producers, stale telemetry, scan failure, signed webhook, wrong repository, duplicate delivery | `AgentSupervisorTest.java:27, 72, 96, 109` |
+| Concurrent webhook dispatch | 16 simultaneous deliveries per round over 10 rounds, repeated delivery IDs and payloads, altered metadata, distinct alert numbers | `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce` |
 | Python bridge | incomplete scan evidence, lock contention, abandoned activation | `PythonToolsTest.java:23, 30, 46` |
 
-About test-first: the tests are written against the contracts in the Javadoc and the
-`Testing strategy` comments, and the bug-log regressions were added with each fix.
-The Git history does not prove the order. Commit `ff5569e` adds `Engine.java` and
-`EngineRecoveryTest.java` together, and commit `92963c8` adds the agent code. See the
-gaps list at the end.
+The [test-first transcripts](test-first/) record the original failures and passing
+runs for the rubric fixes. The shipped threshold rules already passed. Temporary
+copies with changed comparison operators show that the tests detect each boundary error.
 
 ## 5. Recursive algorithms and termination proofs
 
@@ -229,7 +229,7 @@ Tests: `EngineRecoveryTest.java:19` (nested `NOT` and `OR` in one rule) and
 
 Where: `docs/bug-log.md`.
 
-How: three entries. Each has the symptom, a reproduction that can be run, the
+How: four entries. Each has the symptom, a reproduction that can be run, the
 localization method, the root cause with the fix, and the regression test:
 
 1. A rule with 10,000 `NOT` operators crashed the CLI with `StackOverflowError`.
@@ -238,24 +238,28 @@ localization method, the root cause with the fix, and the regression test:
    Regression: `tests/test_feeds.py`, the test named in the log.
 3. Stray text after a rule terminator discarded a valid rule in recovery mode.
    Regression: `EngineRecoveryTest.validRulesEitherSideOfStrayTokensAreRetained` (line 34).
+4. Signed deliveries with changed metadata queued duplicate scans for the same alert.
+   Regression: `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce`.
 
 Why it satisfies the concept: each fix is reproduced, explained by a root cause and
 guarded by a test that fails without the fix.
 
 ## 7. ADTs with abstraction function, representation invariant and checkRep()
 
-Where: five classes in `core/src/security/model`. The AF and RI are in the class comment,
-and `checkRep()` is a private method.
+The AF and RI are in the class comment, and `checkRep()` is a private method.
 
-| ADT | AF (short) | RI (short) | `checkRep` line |
+| ADT | AF (short) | RI (short) | `checkRep` location |
 |---|---|---|---|
 | `DependencyInventory` | package key to the set of resolved versions, plus the inputs examined | no blank ecosystem, name, version or manifest; no empty version set | `DependencyInventory.java:37` |
 | `DependencyGraph` | paths from the roots along directed dependency edges | no blank node IDs; every root has an adjacency entry | `DependencyGraph.java:40` |
 | `AdvisoryRegistry` | latest advisory evidence for each ID | each key equals the advisory's ID; no null entries | `AdvisoryRegistry.java:20` |
 | `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:42` |
 | `ReleaseHistory` | releases in staging order with an active release and a rollback target | names unique and nonblank; active is in the list; the rollback target is before the active release | `ReleaseHistory.java:30` |
+| `CommandContext` | evidence and actions for one decision, plus the release transaction during staging | approved dependencies are affected, evidence is nonnull, and promotion has a complete clean scan | `CommandContext.java` |
+| `ProjectAgentWorker` | current project health and a queue of pending decisions | absolute normalized project and at most 256 entries, each with one input for that project | `ProjectAgentWorker.java` |
+| `DecisionLog` | all decisions published in the run, in order | normalized absolute file path with a parent and no null decision entries | `DecisionLog.java` |
 
-`Engine.Policy` (`Engine.java:177`) is a sixth ADT with its own AF, RI and
+`Engine.Policy` (`Engine.java:177`) also has its own AF, RI and
 `checkRep()` (`Engine.java:180`): rule names are unique and nonblank, conditions are
 nonnull and action lists are nonempty. `Engine.Event` has a validity check
 (`Engine.java:47`) as its RI.
@@ -263,7 +267,7 @@ nonnull and action lists are nonempty. `Engine.Event` has a validity check
 How `checkRep()` is used:
 
 - It is called with `assert` at the end of each constructor and at the entry and exit of
-  each public method. The build and the tests run with `-ea`, so a broken invariant
+  each instance operation exposed to callers. The tests run with `-ea`, so a broken invariant
   raises `AssertionError`.
 - Mutating methods use `try { ... } finally { assert checkRep(); }` so the invariant is
   checked on every exit path, including exceptions (`ReleaseHistory.java:42` to `91`,
@@ -275,11 +279,12 @@ How `checkRep()` is used:
 Why it satisfies the concept: the AF says what the representation means, the RI says
 which representations are legal, and `checkRep()` makes the RI executable. The test at
 `ModelTest.java:129` corrupts each representation by reflection and checks that the
-next public call fails an assertion.
+next public call fails an assertion. `AgentInvariantTest` does the same for the three
+agent classes and checks that invalid worker inputs are rejected before entering the queue.
 
 ## 8. Rep-exposure audit tests
 
-Where: `core/test/security/ModelTest.java` and `DependencyGraphTest.java`.
+Where: `ModelTest`, `DependencyGraphTest`, `EngineRecoveryTest` and `CommandContextTest`.
 
 How: each test passes a mutable collection in, changes it after construction, and checks
 that the ADT is unchanged. It then tries to modify what comes out and expects
@@ -294,6 +299,7 @@ that the ADT is unchanged. It then tries to modify what comes out and expects
 | `AdvisoryRegistry` | `ModelTest.java:148` | `snapshot()` is immutable and does not follow later writes; the batch passed to `registerAll` is copied |
 | `ProjectSecurityState` | `ModelTest.java:94` | only immutable `ScanEvent` values leave the class |
 | `Engine.ParseResult`, `Engine.Result`, `Engine.Event` | `EngineRecoveryTest.java:19` (`errors().clear()` rejected) | diagnostics are an immutable copy |
+| `CommandContext` | `CommandContextTest.actionStorageIsPrivateAndDecisionActionsAreImmutableSnapshots` | the ordered set is private and decisions publish immutable snapshots |
 
 The AF and RI comments of each ADT also carry a "Safety from rep exposure" argument that
 says why no mutable internal object escapes. `Engine.Policy` exposes only `size()` and
@@ -371,7 +377,7 @@ Shared memory (locks, atomics and concurrent collections):
 | advisory map | `AdvisoryRegistry` | `ReentrantReadWriteLock` |
 | latest scan and health of a project | `ProjectSecurityState` | `synchronized` methods |
 | decision list and the log file | `DecisionLog` | `synchronized` methods |
-| delivery ids and digests for de-duplication | `WebhookServer` | `synchronized dispatch` |
+| delivery IDs, digests and alert events for deduplication | `WebhookServer.Dispatcher` | `synchronized dispatch` |
 | `open` flag of a worker | `ProjectAgentWorker` | `synchronized` `enqueue`, `stop`, `hasWork` |
 | `closed` and `scheduled` flags | `AgentSupervisor` | `synchronized` methods and block in `close` |
 | one outstanding timer scan for each project | `AgentSupervisor.startSchedule` | `AtomicBoolean.compareAndSet` |
@@ -417,16 +423,15 @@ Per shared class:
   to the list. Test: `AgentSupervisorTest.java:27` checks that no decision is lost with
   concurrent producers.
 - `ProjectAgentWorker`. The queue is thread safe. The `open` flag is read and written
-  only under the worker's monitor. Producers call `enqueue`, and the single consumer
-  thread calls `run`. `CommandContext`, the `ReleaseHistory` it creates and the
+  only under the worker's monitor, which also guards invariant checks. Producers call
+  `enqueue`, and the single consumer calls `run`. `CommandContext`, the `ReleaseHistory` it creates and the
   `ReleaseTransaction` are created by the consumer thread and never handed to another
   thread. So they need no lock (thread confinement).
 - `AgentSupervisor`. The worker map is unmodifiable after construction. `closed` and
   `scheduled` are accessed only under the monitor.
 - `WebhookServer`. The secret is cloned, the repository map is copied, and each request
-  creates its own `Mac` instance (`sign`, `WebhookServer.java:146`), because `Mac` is not
-  thread safe. De-duplication state is touched only in the `synchronized` method
-  `dispatch`.
+  creates its own `Mac` instance. The request dispatcher guards all deduplication
+  state under its monitor.
 - `PythonTools`. The configuration is immutable. Each `invoke` creates its own process and
   temporary files. Each `PythonRelease` belongs to the worker that opened it.
 
@@ -439,11 +444,12 @@ Race conditions and why they cannot happen:
    the queue becomes empty the loop can exit without missing an item. Items left after an
    error are completed exceptionally in the `finally` block (`ProjectAgentWorker.java:102`
    to `108`), so no caller waits forever.
-2. Duplicate webhook processing. `dispatch` checks `deliveries.containsKey` and
-   `digests.contains`, calls `supervisor.webhook`, then records both identifiers. All of
-   that runs under one monitor, so two threads with the same delivery cannot both pass
-   the check. The record is made only after the queue accepts the item, so a rejected
-   alert (HTTP 503) can be retried. Test: `AgentSupervisorTest.java:109`.
+2. Duplicate webhook processing. `dispatch` checks the delivery ID, digest and
+   repository-scoped alert event under one monitor. It records those keys after the
+   queue accepts the item, so an alert rejected with HTTP 503 can be retried. The cache
+   holds the last 4,096 accepted deliveries. The concurrent regression checks that
+   only one delivery per event reaches the worker and none of the distinct events are
+   lost. `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce`.
 3. Overlapping timer scans. The timer thread uses `compareAndSet(false, true)` on a
    per-project `AtomicBoolean`. Only the thread that flips it queues a scan. The flag is
    cleared in `whenComplete` or when the queue rejects the item. So at most one timer scan
@@ -457,14 +463,14 @@ Race conditions and why they cannot happen:
 5. Stale scan overwriting a newer one. See `ProjectSecurityState.record` above.
 
 Deadlock freedom: the locks that can be held together are taken in one order:
-`WebhookServer` monitor, then `AgentSupervisor` monitor, then `ProjectAgentWorker`
-monitor, then the queue's internal lock. `WebhookServer.dispatch` calls
+`WebhookServer.Dispatcher` monitor, then `AgentSupervisor` monitor, then `ProjectAgentWorker`
+monitor, then the queue's internal lock. `Dispatcher.dispatch` calls
 `AgentSupervisor.webhook`, which calls `ProjectAgentWorker.enqueue`. `close()` takes the
 supervisor monitor and then calls `ProjectAgentWorker.stop`. No method acquires them in
 the reverse order: a worker never calls back into the supervisor or the web server. The
-locks of `AdvisoryRegistry`, `ProjectSecurityState` and `DecisionLog` are leaf locks,
-taken by the worker thread while it holds no other lock (`process` is not
-`synchronized`). `AgentSupervisor.close` waits for the executor outside its monitor, so
+locks of `AdvisoryRegistry`, `ProjectSecurityState` and `DecisionLog` are leaf locks.
+The worker holds its monitor when reading health and releases it before processing
+scans. `AgentSupervisor.close` waits for the executor outside its monitor, so
 workers that call `enqueue` or finish a task are never blocked behind it.
 
 ## 12. DSL execution engine (code as data)
@@ -529,30 +535,19 @@ What does not exist yet:
 
 ## Known gaps against the rubric
 
-These were found while writing this file. They are not fixed here because they need code
-or process changes, not documentation.
+The four rubric fixes and their test evidence are recorded in
+[docs/test-first](test-first/). `CommandContext` now keeps its action set private.
+`CommandContext`, `ProjectAgentWorker` and `DecisionLog` have AFs, RIs and private
+invariant checks. The tests exercise each numeric threshold in `deployment.guard` and
+verify exactly-once dispatch for concurrent duplicates within the recent alert cache.
 
-1. Test-first order cannot be shown from history. Code and tests were committed together
-   (`ff5569e`, `92963c8`).
+1. Historical test-first order cannot be shown from commits `ff5569e` and `92963c8`,
+   which included both code and tests.
 2. Git flow: no pull requests, no reviews, a single author (section 13).
-3. `CommandContext.actions` (`core/src/security/agent/CommandContext.java:23`) is a
-   package-visible mutable field that `AgentCommand` records write directly. It is
-   confined to one thread and the package, but it is a controlled rep exposure and has no
-   `checkRep()`.
-4. `CommandContext`, `ProjectAgentWorker` and `DecisionLog` are classes with state and
-   invariants but have no AF, RI or `checkRep()`. Only the `model` package ADTs and
-   `Engine.Policy` do.
-5. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
+3. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
    (`Engine.java:47`) but not by the compiler.
-6. There are no direct boundary tests for the policy thresholds (`cvss >= 9`,
-   `cvss >= 7 AND cvss < 9`, `epss >= 0.7` in `core/deployment.guard`). Tests use 9.0 and
-   0.7 as fixed values only (`EngineRecoveryTest.java:72`).
-7. There is no test that calls `WebhookServer.accept` from several threads at the same
-   time. The duplicate-delivery test (`AgentSupervisorTest.java:109`) sends the same
-   delivery one after another. The safety argument rests on `synchronized dispatch`.
-8. `DecisionLog` keeps every decision in memory and rewrites the whole file on each
-   `append` (`DecisionLog.java:38`). This is correct and atomic but costs O(n) per
-   decision, so it does not suit a long-running agent.
-9. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
+4. `DecisionLog.append` keeps every decision in memory and rewrites the JSON array
+   atomically. This preserves compatibility with array readers and costs O(n) per append.
+5. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
    Mermaid tool in this environment. Render them (for example with GitHub or
    `mmdc`) before submission.

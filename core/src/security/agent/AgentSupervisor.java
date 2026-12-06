@@ -126,7 +126,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @throws IllegalArgumentException if project is unconfigured
      * Postcondition: worker state is unchanged.
      */
-    public ProjectSecurityState.Health health(Path project) { return configuredWorker(project).state().health(); }
+    public ProjectSecurityState.Health health(Path project) { return configuredWorker(project).health(); }
 
     /**
      * Returns the advisory evidence shared by all workers.

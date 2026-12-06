@@ -40,31 +40,31 @@ sealed interface AgentCommand {
     /** Records the block on unsafe deployment. */
     record BlockDeployment() implements AgentCommand {
         /** @param context current scan. Postcondition: deployment block is recorded. */
-        @Override public void execute(CommandContext context) { context.actions.add("block_deployment"); }
+        @Override public void execute(CommandContext context) { context.record(Action.block_deployment); }
     }
 
     /** Publishes an alert in the decision log. */
     record Alert() implements AgentCommand {
         /** @param context current scan. Postcondition: an alert is recorded. */
-        @Override public void execute(CommandContext context) { context.actions.add("alert"); }
+        @Override public void execute(CommandContext context) { context.record(Action.alert); }
     }
 
     /** Publishes an urgent review request. */
     record UrgentReview() implements AgentCommand {
         /** @param context current scan. Postcondition: urgent review is recorded. */
-        @Override public void execute(CommandContext context) { context.actions.add("urgent_review"); }
+        @Override public void execute(CommandContext context) { context.record(Action.urgent_review); }
     }
 
     /** Records the policy request to isolate the affected project. */
     record Isolate() implements AgentCommand {
         /** @param context current scan. Postcondition: an isolation request is recorded. */
-        @Override public void execute(CommandContext context) { context.actions.add("isolate"); }
+        @Override public void execute(CommandContext context) { context.record(Action.isolate); }
     }
 
     /** Publishes a manual review request. */
     record ManualReview() implements AgentCommand {
         /** @param context current scan. Postcondition: manual review is recorded. */
-        @Override public void execute(CommandContext context) { context.actions.add("manual_review"); }
+        @Override public void execute(CommandContext context) { context.record(Action.manual_review); }
     }
 
     /** Prepares a candidate and runs the verification workflow. */

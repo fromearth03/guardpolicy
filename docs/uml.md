@@ -213,8 +213,9 @@ classDiagram
     -boolean open
     ~enqueue(ScanRequest, ScanEvent) CompletableFuture~Decision~
     ~stop() void
-    ~state() ProjectSecurityState
+    ~health() Health
     ~run() void
+    -checkRep() boolean
     -process(Work) void
   }
   class Work {
@@ -232,14 +233,20 @@ classDiagram
   class WebhookServer {
     -HttpServer server
     -ExecutorService threads
-    -byte[] secret
-    -Map~String, Path~ repositories
-    -LinkedHashMap~String, String~ deliveries
-    -Set~String~ digests
+    -Dispatcher dispatcher
     +port() int
     ~accept(byte[], String, String, String) int
-    -dispatch(String, String, Path, WebhookAlert) int
     +close() void
+  }
+  class Dispatcher {
+    <<nested in WebhookServer>>
+    -byte[] secret
+    -Map~String, Path~ repositories
+    -LinkedHashMap~String, Receipt~ deliveries
+    -Set~String~ digests
+    -Set~AlertEvent~ alertEvents
+    ~accept(byte[], String, String, String) int
+    -dispatch(String, Receipt, Path, WebhookAlert) int
   }
   class AdvisorySource {
     <<interface>>
@@ -277,13 +284,15 @@ classDiagram
   }
   class CommandContext {
     <<one per observation>>
-    ~Set~String~ actions
+    -Set~Action~ actions
     ~execute(boolean) Decision
+    ~record(Action) void
     ~stage() void
     ~promote() void
     ~rollback() void
     ~promotedScan() Optional~ScanEvent~
     ~requireMatchingScan(ScanRequest, ScanEvent)$ void
+    -checkRep() boolean
     -evaluate(Finding, boolean, boolean, boolean, boolean, boolean) Result
   }
   class DecisionLog {
@@ -291,6 +300,7 @@ classDiagram
     -List~Decision~ decisions
     ~append(Decision) void
     ~size() int
+    -checkRep() boolean
   }
   class AdvisoryRegistry
   class ProjectSecurityState
@@ -305,7 +315,8 @@ classDiagram
   AgentMain ..> WebhookServer : creates, watch mode only
   AgentMain ..> PythonTools : creates
   AgentMain ..> ParseResult : Engine.parseRecovering
-  WebhookServer --> AgentSupervisor : webhook(project, alert)
+  WebhookServer "1" *-- "1" Dispatcher
+  Dispatcher --> AgentSupervisor : webhook(project, alert)
   AgentSupervisor "1" *-- "1..*" ProjectAgentWorker : one per project
   AgentSupervisor "1" *-- "1" AdvisoryRegistry
   AgentSupervisor "1" *-- "1" DecisionLog
@@ -337,8 +348,8 @@ Notes on the diagram.
   `CommandContext`, `DecisionLog` and `AgentCommand` are package private.
 - `updater` (the `RemediationTool`) is `null` unless `--sandbox` is passed, which turns
   the agent into a scan-only reporter.
-- `ProjectAgentWorker.state()` exposes the thread-safe `ProjectSecurityState` so that
-  `AgentSupervisor.health(Path)` can read it from any thread.
+- `ProjectAgentWorker.health()` reads the latest health from its private `ProjectSecurityState`
+  for callers of `AgentSupervisor.health(Path)`.
 
 ## 3. AgentCommand hierarchy
 

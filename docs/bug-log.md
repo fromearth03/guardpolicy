@@ -67,3 +67,27 @@
   ends a fragment at the first rule terminator or the next `RULE`, whichever comes
   first. Stray text gets its own diagnostic.
 - Regression. `EngineRecoveryTest.validRulesEitherSideOfStrayTokensAreRetained`.
+
+## Repeated Dependabot alerts dispatched duplicate scans
+
+- Symptom. When 16 senders delivered duplicates and distinct alerts concurrently over
+  ten rounds, 40 distinct alerts produced 80 webhook scans. Each alert was scanned twice.
+- Reproduction. Build the core, then run the following command.
+
+  ```bash
+  java -ea -cp 'core/build/classes:core/build/test-classes:core/lib/*' \
+    org.junit.platform.console.ConsoleLauncher execute \
+    --select-method 'security.agent.AgentSupervisorTest#concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce'
+  ```
+
+  The regression reaches the same dispatcher as the HTTP listener without opening a socket.
+  It sends signed duplicates with fresh delivery IDs and changed sender metadata.
+  [Original failing output and verification](test-first/webhook-concurrency.txt).
+- Root cause and fix. The synchronized dispatcher keyed its cache by delivery UUID and
+  body digest. Different signed bodies and UUIDs for the same repository alert bypassed
+  both checks. The dispatcher now also tracks the repository and alert number for each
+  recent alert event. It includes the action and a reopen event's update timestamp so a
+  later reopen can still trigger a scan. The existing monitor covers the identity check,
+  queue admission and cache update.
+- Regression. `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce`
+  and `AgentSupervisorTest.alertDeduplicationIsScopedToTheRepositoryAndReopenEvent`.

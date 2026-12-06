@@ -31,11 +31,7 @@ public final class WebhookServer implements AutoCloseable {
 
     private final HttpServer server;
     private final ExecutorService threads = Executors.newFixedThreadPool(2);
-    private final byte[] secret;
-    private final Map<String, Path> repositories;
-    private final AgentSupervisor supervisor;
-    private final LinkedHashMap<String, String> deliveries = new LinkedHashMap<>();
-    private final Set<String> digests = new HashSet<>();
+    private final Dispatcher dispatcher;
 
     /**
      * Binds a loopback listener for repository-scoped Dependabot events.
@@ -50,11 +46,7 @@ public final class WebhookServer implements AutoCloseable {
      */
     public WebhookServer(int port, byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor)
             throws IOException {
-        if (secret.length < 32 || repositories.isEmpty())
-            throw new IllegalArgumentException("Webhooks require at least a 32-byte secret and a repository mapping");
-        this.secret = secret.clone();
-        this.repositories = Map.copyOf(repositories);
-        this.supervisor = Objects.requireNonNull(supervisor);
+        dispatcher = new Dispatcher(secret, repositories, supervisor);
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
         server.createContext("/webhook/github", this::receive);
         server.setExecutor(threads);
@@ -92,64 +84,131 @@ public final class WebhookServer implements AutoCloseable {
      * @param delivery X-GitHub-Delivery header, or null
      * @return HTTP status: 202 queued, 204 ignored or duplicate, 400 malformed, 403 bad signature or unknown repository,
      *         413 bad size, 503 queue full or closed
-     * Postcondition: at most one scan is queued per distinct delivery ID and body digest.
+     * Postcondition: recent delivery IDs, body digests and repository alert events queue at most one scan each.
      */
     int accept(byte[] body, String signature, String event, String delivery) {
-        if (body.length == 0 || body.length > MAX_BODY) return 413;
-        String digest = sign(body);
-        if (signature == null || !MessageDigest.isEqual(("sha256=" + digest).getBytes(StandardCharsets.US_ASCII),
-                signature.getBytes(StandardCharsets.US_ASCII))) return 403;
-        if (!"dependabot_alert".equals(event)) return 204;
-        if (delivery == null || !DELIVERY.matcher(delivery).matches()) return 400;
-        try {
-            var payload = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
-            String repository = string(payload.getAsJsonObject("repository"), "full_name").toLowerCase(Locale.ROOT);
-            Path project = repositories.get(repository);
-            if (project == null) return 403;
-            String action = string(payload, "action");
-            if (!List.of("created", "reopened", "auto_reopened").contains(action)) return 204;
-            var alert = payload.getAsJsonObject("alert");
-            var packageData = alert.getAsJsonObject("dependency").getAsJsonObject("package");
-            String name = string(packageData, "name");
-            if (name.length() > 200 || name.codePoints().anyMatch(Character::isISOControl)) return 400;
-            String ecosystem = ECOSYSTEMS.getOrDefault(string(packageData, "ecosystem").toLowerCase(Locale.ROOT), "");
-            var advisory = alert.getAsJsonObject("security_advisory");
-            List<String> identifiers = new ArrayList<>();
-            for (String key : List.of("ghsa_id", "cve_id")) {
-                JsonElement value = advisory.get(key);
-                if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
-                        && ADVISORY.matcher(value.getAsString()).matches()) identifiers.add(value.getAsString());
-            }
-            return dispatch(delivery.toLowerCase(Locale.ROOT), digest, project, new WebhookAlert(ecosystem, name, identifiers));
-        } catch (RejectedExecutionException error) {
-            return 503;
-        } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException error) {
-            return 400;
+        return dispatcher.accept(body, signature, event, delivery);
+    }
+
+    /** Validates deliveries and serializes deduplication with queue admission. */
+    static final class Dispatcher {
+        private final byte[] secret;
+        private final Map<String, Path> repositories;
+        private final AgentSupervisor supervisor;
+        private final LinkedHashMap<String, Receipt> deliveries = new LinkedHashMap<>();
+        private final Set<String> digests = new HashSet<>();
+        private final Set<AlertEvent> alertEvents = new HashSet<>();
+
+        private record AlertEvent(String repository, long number, String action, String updatedAt) {}
+        private record Receipt(String digest, AlertEvent alertEvent) {}
+
+        /**
+         * Configures delivery validation and dispatch to the watched projects.
+         * @param secret nonnull shared secret of at least 32 bytes
+         * @param repositories nonempty mapping of lowercase repository names to watched paths
+         * @param supervisor nonnull agent supervisor
+         * @throws IllegalArgumentException if the secret is too short or the mapping is empty
+         * @throws NullPointerException if a required argument is null
+         * Postcondition: later edits to the inputs cannot affect validation.
+         */
+        Dispatcher(byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor) {
+            if (secret.length < 32 || repositories.isEmpty())
+                throw new IllegalArgumentException("Webhooks require at least a 32-byte secret and a repository mapping");
+            this.secret = secret.clone();
+            this.repositories = Map.copyOf(repositories);
+            this.supervisor = Objects.requireNonNull(supervisor);
         }
-    }
 
-    private synchronized int dispatch(String delivery, String digest, Path project, WebhookAlert alert) {
-        if (deliveries.containsKey(delivery) || digests.contains(digest)) return 204;
-        supervisor.webhook(project, alert);
-        deliveries.put(delivery, digest);
-        digests.add(digest);
-        if (deliveries.size() > DEDUP_LIMIT) digests.remove(deliveries.pollFirstEntry().getValue());
-        return 202;
-    }
+        /**
+         * Validates and dispatches an incoming request to the mapped project.
+         * @param body nonnull raw request body
+         * @param signature signature header, or null
+         * @param event event type header, or null
+         * @param delivery delivery ID header, or null
+         * @return the status described by {@link WebhookServer#accept}
+         * Postcondition: a 202 response means the scan was queued.
+         */
+        int accept(byte[] body, String signature, String event, String delivery) {
+            if (body.length == 0 || body.length > MAX_BODY) return 413;
+            String digest = sign(body);
+            if (signature == null || !MessageDigest.isEqual(("sha256=" + digest).getBytes(StandardCharsets.US_ASCII),
+                    signature.getBytes(StandardCharsets.US_ASCII))) return 403;
+            if (!"dependabot_alert".equals(event)) return 204;
+            if (delivery == null || !DELIVERY.matcher(delivery).matches()) return 400;
+            try {
+                var payload = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
+                String repository = string(payload.getAsJsonObject("repository"), "full_name").toLowerCase(Locale.ROOT);
+                Path project = repositories.get(repository);
+                if (project == null) return 403;
+                String action = string(payload, "action");
+                if (!List.of("created", "reopened", "auto_reopened").contains(action)) return 204;
+                var alert = payload.getAsJsonObject("alert");
+                var packageData = alert.getAsJsonObject("dependency").getAsJsonObject("package");
+                String name = string(packageData, "name");
+                if (name.length() > 200 || name.codePoints().anyMatch(Character::isISOControl)) return 400;
+                String ecosystem = ECOSYSTEMS.getOrDefault(string(packageData, "ecosystem").toLowerCase(Locale.ROOT), "");
+                var advisory = alert.getAsJsonObject("security_advisory");
+                List<String> identifiers = new ArrayList<>();
+                for (String key : List.of("ghsa_id", "cve_id")) {
+                    JsonElement value = advisory.get(key);
+                    if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                            && ADVISORY.matcher(value.getAsString()).matches()) identifiers.add(value.getAsString());
+                }
+                var alertEvent = alertEvent(repository, action, alert);
+                return dispatch(delivery.toLowerCase(Locale.ROOT), new Receipt(digest, alertEvent), project,
+                    new WebhookAlert(ecosystem, name, identifiers));
+            } catch (RejectedExecutionException error) {
+                return 503;
+            } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException error) {
+                return 400;
+            }
+        }
 
-    private static String string(JsonObject object, String field) {
-        var value = object.getAsJsonPrimitive(field);
-        if (!value.isString()) throw new IllegalArgumentException("Expected webhook string: " + field);
-        return value.getAsString();
-    }
+        private synchronized int dispatch(String delivery, Receipt receipt, Path project, WebhookAlert alert) {
+            var alertEvent = receipt.alertEvent();
+            if (deliveries.containsKey(delivery) || digests.contains(receipt.digest())
+                    || (alertEvent != null && alertEvents.contains(alertEvent))) return 204;
+            supervisor.webhook(project, alert);
+            deliveries.put(delivery, receipt);
+            digests.add(receipt.digest());
+            if (alertEvent != null) alertEvents.add(alertEvent);
+            if (deliveries.size() > DEDUP_LIMIT) {
+                var oldest = deliveries.pollFirstEntry().getValue();
+                digests.remove(oldest.digest());
+                if (oldest.alertEvent() != null) alertEvents.remove(oldest.alertEvent());
+            }
+            return 202;
+        }
 
-    private String sign(byte[] body) {
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
-            return HexFormat.of().formatHex(mac.doFinal(body));
-        } catch (GeneralSecurityException error) {
-            throw new IllegalStateException("HmacSHA256 unavailable", error);
+        private static AlertEvent alertEvent(String repository, String action, JsonObject alert) {
+            var number = alert.get("number");
+            if (number == null || number.isJsonNull()) return null;
+            if (!number.isJsonPrimitive() || !number.getAsJsonPrimitive().isNumber())
+                throw new IllegalArgumentException("Expected numeric Dependabot alert number");
+            long id = Long.parseLong(number.getAsString());
+            if (id < 1) throw new IllegalArgumentException("Dependabot alert number must be positive");
+
+            // A new reopen event for the same alert must be able to trigger another scan.
+            var updated = alert.get("updated_at");
+            String updatedAt = !action.equals("created") && updated != null && updated.isJsonPrimitive()
+                && updated.getAsJsonPrimitive().isString() ? updated.getAsString() : null;
+            return new AlertEvent(repository, id, action, updatedAt);
+        }
+
+        private static String string(JsonObject object, String field) {
+            var value = object.getAsJsonPrimitive(field);
+            if (!value.isString()) throw new IllegalArgumentException("Expected webhook string: " + field);
+            return value.getAsString();
+        }
+
+        private String sign(byte[] body) {
+            try {
+                Mac mac = Mac.getInstance("HmacSHA256");
+                mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+                return HexFormat.of().formatHex(mac.doFinal(body));
+            } catch (GeneralSecurityException error) {
+                throw new IllegalStateException("HmacSHA256 unavailable", error);
+            }
         }
     }
 

@@ -7,8 +7,21 @@ import security.Engine;
 import security.Engine.Action;
 import security.model.*;
 
-/** Thread safety argument: confined to the worker processing one observation. */
+/**
+ * AF: the scan and policy supply the evidence for one decision. The collections accumulate
+ * affected and approved dependencies, policy results, paths and actions in execution order.
+ * The release transaction and history track a candidate while it is being processed.
+ * RI: required inputs and evidence entries are nonnull, approved dependencies are affected,
+ * and status and active release names are valid. A transaction and its history are present
+ * together. A promoted release has a complete, clean verification scan.
+ * Safety from rep exposure: decisions and promoted scans are immutable snapshots. The
+ * approved dependencies are copied before being sent to the remediation tool.
+ * Thread safety argument: confined to the worker processing one observation.
+ */
 final class CommandContext {
+    private static final Set<String> STATUSES = Set.of(
+        "incomplete", "clean", "findings", "stale", "failed", "blocked", "promoted", "rolled_back");
+
     private final ScanEvent event;
     private final Engine.ParseResult policy;
     private final AdvisorySource scanner;
@@ -19,8 +32,7 @@ final class CommandContext {
     private final Set<String> matched = new LinkedHashSet<>();
     private final List<String> suppressed = new ArrayList<>();
     private final List<Decision.FindingPath> paths = new ArrayList<>();
-    /** Names of the actions executed so far, in execution order. Written only by commands run on the owning worker. */
-    final Set<String> actions = new LinkedHashSet<>();
+    private final Set<Action> actions = new LinkedHashSet<>();
     private String status;
     private String active;
     private RemediationTool.ReleaseTransaction release;
@@ -47,6 +59,18 @@ final class CommandContext {
         active = event.activeRelease();
         suppressed.addAll(event.diagnostics());
         policy.errors().forEach(error -> suppressed.add("policy: " + error));
+        assert checkRep();
+    }
+
+    private boolean checkRep() {
+        return event != null && policy != null && scanner != null
+            && !affected.contains(null) && affected.containsAll(approved)
+            && !matched.contains(null) && !suppressed.contains(null) && !paths.contains(null)
+            && !actions.contains(null)
+            && status != null && STATUSES.contains(status) && (active == null || !active.isBlank())
+            && (release == null) == (history == null)
+            && (!status.equals("promoted") || (active != null && verifiedCandidate != null
+                && verifiedCandidate.complete() && verifiedCandidate.findings().isEmpty()));
     }
 
     /**
@@ -59,37 +83,58 @@ final class CommandContext {
      * Postcondition: a stale scan yields status "stale" and no commands; an I/O or runtime failure yields "failed".
      */
     Decision execute(boolean current) throws InterruptedException {
-        if (!current) {
-            status = "stale";
-            return decision();
-        }
-        var planned = new LinkedHashSet<Action>();
-        for (Finding finding : new LinkedHashSet<>(event.findings())) {
-            Dependency dependency = finding.dependency();
-            Advisory advisory = finding.advisory();
-            affected.add(dependency);
-            paths.add(new Decision.FindingPath(dependency, advisory.id(),
-                event.graph().pathTo(dependency, DependencyGraph.MAX_DEPTH)));
-            var evaluation = evaluate(finding, event.complete(), false, false, false, false);
-            planned.addAll(evaluation.actions());
-            if (evaluation.actions().contains(Action.stage_patch)) approved.add(dependency);
-        }
-        planned.addAll(evaluate(null, event.complete(), false, false, false, false).actions());
+        assert checkRep();
         try {
-            for (Action action : planned) {
-                if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
+            if (!current) {
+                status = "stale";
+                return decision();
             }
-            if (planned.contains(Action.stage_patch)) new AgentCommand.ApplyUpdate().execute(this);
-        } catch (IOException | RuntimeException error) {
-            status = "failed";
-            suppressed.add(error.toString());
+            var planned = new LinkedHashSet<Action>();
+            for (Finding finding : new LinkedHashSet<>(event.findings())) {
+                Dependency dependency = finding.dependency();
+                Advisory advisory = finding.advisory();
+                affected.add(dependency);
+                paths.add(new Decision.FindingPath(dependency, advisory.id(),
+                    event.graph().pathTo(dependency, DependencyGraph.MAX_DEPTH)));
+                var evaluation = evaluate(finding, event.complete(), false, false, false, false);
+                planned.addAll(evaluation.actions());
+                if (evaluation.actions().contains(Action.stage_patch)) approved.add(dependency);
+            }
+            planned.addAll(evaluate(null, event.complete(), false, false, false, false).actions());
+            try {
+                for (Action action : planned) {
+                    if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
+                }
+                if (planned.contains(Action.stage_patch)) new AgentCommand.ApplyUpdate().execute(this);
+            } catch (IOException | RuntimeException error) {
+                status = "failed";
+                suppressed.add(error.toString());
+            }
+            return decision();
+        } finally {
+            assert checkRep();
         }
-        return decision();
     }
 
     private Decision decision() {
         return new Decision(event.project().toString(), event.source(), Instant.now().toString(), status,
-            List.copyOf(matched), List.copyOf(actions), suppressed, paths, active);
+            List.copyOf(matched), actions.stream().map(Action::name).toList(), suppressed, paths, active);
+    }
+
+    /**
+     * Records a command that ran on this observation.
+     * @param action nonnull executed DSL action
+     * @throws NullPointerException if action is null
+     * Precondition: called by a command or release operation on the owning worker.
+     * Postcondition: the action appears once in the decision in first-execution order.
+     */
+    void record(Action action) {
+        assert checkRep();
+        try {
+            actions.add(Objects.requireNonNull(action));
+        } finally {
+            assert checkRep();
+        }
     }
 
     /**
@@ -101,41 +146,50 @@ final class CommandContext {
      * Postcondition: the release transaction is closed, which restores the baseline if activation was left open.
      */
     void stage() throws IOException, InterruptedException {
-        if (updater == null || event.activeRelease() == null || !policy.errors().isEmpty()
-                || !event.complete() || !approved.containsAll(affected)) {
-            suppressed.add("stage_patch: requires opted-in sandbox, valid policy and approval for every affected package version");
-            return;
-        }
-        if (event.alert() != null && event.findings().stream().noneMatch(event.alert()::matches)) {
-            suppressed.add("stage_patch: no verified finding matches the webhook");
-            return;
-        }
-        try (var transaction = updater.stage(event, Set.copyOf(approved))) {
-            release = transaction;
-            history = new ReleaseHistory(event.activeRelease());
-            history.stage(transaction.candidateName());
-            actions.add("stage_patch");
-            boolean tests = transaction.test();
-            boolean preflight = tests && transaction.preflight();
-            var request = new ScanRequest(transaction.inventoryPath(), ScanEvent.Source.SCHEDULE, null);
-            var candidate = scanner.scan(request);
-            requireMatchingScan(request, candidate);
-            boolean coverage = candidate.inventory().manifests().containsAll(event.inventory().manifests())
-                && candidate.inventory().versions().keySet().containsAll(event.inventory().versions().keySet());
-            boolean scanOk = candidate.complete() && coverage;
-            boolean verified = !event.findings().isEmpty() && candidate.findings().isEmpty();
-            if (!coverage) suppressed.add("verification: candidate inventory lost a manifest or package");
-            candidate.diagnostics().forEach(message -> suppressed.add("candidate: " + message));
-            var approval = evaluate(candidateFinding(), scanOk, tests, preflight, verified, false);
-            if (approval.actions().contains(Action.deploy_patch)) {
-                verifiedCandidate = candidate;
-                new AgentCommand.Promote().execute(this);
-            } else {
-                status = "blocked";
-                for (var action : approval.actions()) {
-                    if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
-                }
+        assert checkRep();
+        try {
+            if (updater == null || event.activeRelease() == null || !policy.errors().isEmpty()
+                    || !event.complete() || !approved.containsAll(affected)) {
+                suppressed.add("stage_patch: requires opted-in sandbox, valid policy and approval for every affected package version");
+                return;
             }
+            if (event.alert() != null && event.findings().stream().noneMatch(event.alert()::matches)) {
+                suppressed.add("stage_patch: no verified finding matches the webhook");
+                return;
+            }
+            try (var transaction = updater.stage(event, Set.copyOf(approved))) {
+                var staged = new ReleaseHistory(event.activeRelease());
+                staged.stage(transaction.candidateName());
+                history = staged;
+                release = transaction;
+                record(Action.stage_patch);
+                boolean tests = transaction.test();
+                boolean preflight = tests && transaction.preflight();
+                var request = new ScanRequest(transaction.inventoryPath(), ScanEvent.Source.SCHEDULE, null);
+                var candidate = scanner.scan(request);
+                requireMatchingScan(request, candidate);
+                boolean coverage = candidate.inventory().manifests().containsAll(event.inventory().manifests())
+                    && candidate.inventory().versions().keySet().containsAll(event.inventory().versions().keySet());
+                boolean scanOk = candidate.complete() && coverage;
+                boolean verified = !event.findings().isEmpty() && candidate.findings().isEmpty();
+                if (!coverage) suppressed.add("verification: candidate inventory lost a manifest or package");
+                candidate.diagnostics().forEach(message -> suppressed.add("candidate: " + message));
+                var approval = evaluate(candidateFinding(), scanOk, tests, preflight, verified, false);
+                if (approval.actions().contains(Action.deploy_patch)) {
+                    verifiedCandidate = candidate;
+                    new AgentCommand.Promote().execute(this);
+                } else {
+                    status = "blocked";
+                    for (var action : approval.actions()) {
+                        if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
+                    }
+                }
+            } finally {
+                release = null;
+                history = null;
+            }
+        } finally {
+            assert checkRep();
         }
     }
 
@@ -145,10 +199,15 @@ final class CommandContext {
      * Postcondition: this context is unchanged.
      */
     Optional<ScanEvent> promotedScan() {
-        if (!status.equals("promoted")) return Optional.empty();
-        return Optional.of(new ScanEvent(event.source(), event.project(), verifiedCandidate.findings(),
-            verifiedCandidate.timestamp(), verifiedCandidate.inventory(), verifiedCandidate.graph(),
-            verifiedCandidate.complete(), verifiedCandidate.diagnostics(), active, event.alert()));
+        assert checkRep();
+        try {
+            if (!status.equals("promoted")) return Optional.empty();
+            return Optional.of(new ScanEvent(event.source(), event.project(), verifiedCandidate.findings(),
+                verifiedCandidate.timestamp(), verifiedCandidate.inventory(), verifiedCandidate.graph(),
+                verifiedCandidate.complete(), verifiedCandidate.diagnostics(), active, event.alert()));
+        } finally {
+            assert checkRep();
+        }
     }
 
     /**
@@ -159,24 +218,29 @@ final class CommandContext {
      * Postcondition: status is "promoted" with the candidate active, or "rolled_back" with the baseline active.
      */
     void promote() throws IOException, InterruptedException {
-        // Until an acknowledgement arrives, the pointer may have changed or been restored by the tool.
-        active = null;
-        release.activate();
-        history.activate(release.candidateName());
-        actions.add("deploy_patch");
-        if (release.health()) {
-            release.commit();
-            history.commit();
-            active = history.active();
-            status = "promoted";
-        } else {
-            var recovery = evaluate(null, true, true, false, true, true);
-            if (!recovery.actions().contains(Action.rollback))
-                suppressed.add("rollback: restored the baseline after a failed activation health check");
-            new AgentCommand.Rollback().execute(this);
-            for (var action : recovery.actions()) {
-                if (action != Action.rollback) AgentCommand.from(action).execute(this);
+        assert checkRep();
+        try {
+            // Until an acknowledgement arrives, the pointer may have changed or been restored by the tool.
+            active = null;
+            release.activate();
+            history.activate(release.candidateName());
+            record(Action.deploy_patch);
+            if (release.health()) {
+                release.commit();
+                history.commit();
+                active = history.active();
+                status = "promoted";
+            } else {
+                var recovery = evaluate(null, true, true, false, true, true);
+                if (!recovery.actions().contains(Action.rollback))
+                    suppressed.add("rollback: restored the baseline after a failed activation health check");
+                new AgentCommand.Rollback().execute(this);
+                for (var action : recovery.actions()) {
+                    if (action != Action.rollback) AgentCommand.from(action).execute(this);
+                }
             }
+        } finally {
+            assert checkRep();
         }
     }
 
@@ -188,11 +252,16 @@ final class CommandContext {
      * Postcondition: status is "rolled_back" and the baseline is the active release.
      */
     void rollback() throws IOException, InterruptedException {
-        release.rollback();
-        history.rollback();
-        active = history.active();
-        actions.add("rollback");
-        status = "rolled_back";
+        assert checkRep();
+        try {
+            release.rollback();
+            history.rollback();
+            active = history.active();
+            record(Action.rollback);
+            status = "rolled_back";
+        } finally {
+            assert checkRep();
+        }
     }
 
     private static Finding candidateFinding() {
