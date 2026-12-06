@@ -129,10 +129,11 @@ and readiness logic as a hook.
 
 ## Research
 
-The [C/C++ training instructions](training/README.md) describe the lightweight
-experiment based on the [LineVul paper and replication package](https://github.com/awsm-research/LineVul).
-Attach predictor output with `scan PROJECT --source-report REPORT`. Model scores
-and line hints appear under Source review for human verification.
+Use the [LineVul CPU setup](docs/linevul.md) to score a C/C++ project with the
+authors' fine-tuned model. Run `python3 -m agent review-scan PROJECT --out REPORT`
+and attach the result with `python3 -m agent scan PROJECT --source-report REPORT`.
+Model scores and line hints appear under Source review for human verification.
+The [baseline experiment](training/README.md) remains available.
 
 [OSV API](https://google.github.io/osv.dev/api/) ·
 [FIRST EPSS research](https://www.first.org/epss/research) ·

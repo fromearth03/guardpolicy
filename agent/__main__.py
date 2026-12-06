@@ -29,6 +29,11 @@ def cli():
         else:
             command.add_argument('--interval', type=int, default=300)
             command.add_argument('--sandbox', action='store_true', help='Check and update a configured demo release store')
+    review_scan = commands.add_parser('review-scan', help='Score C/C++ source with LineVul on CPU')
+    review_scan.add_argument('project', type=Path)
+    review_scan.add_argument('--out', type=Path, required=True)
+    review_scan.add_argument('--spans', type=Path)
+    review_scan.add_argument('--top-k', type=int, default=5)
     verify = commands.add_parser('verify', help='Gate a tested candidate against the baseline scan')
     verify.add_argument('baseline', type=Path)
     verify.add_argument('candidate', type=Path)
@@ -58,7 +63,10 @@ def cli():
     dashboard.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     try:
-        if args.command == 'inventory':
+        if args.command == 'review-scan':
+            from .review import run_linevul
+            return run_linevul(args.project, args.out, args.spans, args.top_k)
+        elif args.command == 'inventory':
             print(json.dumps(collect(args.project).json(), indent=2))
         elif args.command == 'verify':
             result = check_candidate(
