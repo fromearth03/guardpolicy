@@ -30,6 +30,7 @@ final class ProjectAgentWorker {
     private final AdvisorySource scanner;
     private final RemediationTool updater;
     private final boolean exposed;
+    private final DeployHook hook;
     private boolean open = true;
 
     // Thread safety argument: immutable inputs are published with a thread-safe future.
@@ -52,10 +53,11 @@ final class ProjectAgentWorker {
      * @param scanner advisory source
      * @param updater sandbox tool, or null
      * @param exposed whether the project is externally exposed
+     * @param hook optional live release commands
      * Postcondition: the worker is open and has no queued work.
      */
     ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Engine.ParseResult policy,
-                       AdvisorySource scanner, RemediationTool updater, boolean exposed) {
+                       AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook) {
         this.project = project;
         this.registry = registry;
         this.log = log;
@@ -63,6 +65,7 @@ final class ProjectAgentWorker {
         this.scanner = scanner;
         this.updater = updater;
         this.exposed = exposed;
+        this.hook = hook;
         state = new ProjectSecurityState(project);
         synchronized (this) {
             assert checkRep();
@@ -172,9 +175,11 @@ final class ProjectAgentWorker {
             }
             boolean current = state.record(event);
             if (current) registry.registerAll(event.findings().stream().map(Finding::advisory).toList());
-            var commands = new CommandContext(event, policy, scanner, updater, exposed);
+            var commands = new CommandContext(event, policy, scanner, updater, exposed, hook);
             result = commands.execute(current);
             commands.promotedScan().ifPresent(state::record);
+            try { commands.publishLiveReport(result); }
+            catch (IOException error) { System.err.println("GuardPolicy could not publish live release report: " + error); }
         } catch (InterruptedException error) {
             work.result().completeExceptionally(error);
             throw error;

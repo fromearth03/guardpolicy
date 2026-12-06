@@ -265,4 +265,4 @@ def ignore_build_outputs(directory, names):
                'java': {'target'}, 'dotnet': {'obj', 'bin'}, 'php': {'vendor'}, 'ruby': {'.bundle-packages'}}
     path = Path(directory)
     excluded = outputs.get(path.name, set()) if path.parent.parent.name == 'versions' else set()
-    return set(names) & (excluded | {'scan', '__pycache__'})
+    return set(names) & (excluded | {'scan', 'scan-report.json', '__pycache__'})

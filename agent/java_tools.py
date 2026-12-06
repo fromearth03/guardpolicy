@@ -3,16 +3,18 @@ import json
 from pathlib import Path
 import sys
 
-from .controller import scan_data
+from .controller import scan, scan_data, write_report
 from .inventory import _purl_dependency, _text
 from .release import _check, _link, locked_release
 from .sandbox_update import active_sandbox
 
 
-def raw_scan(project, sandbox):
+def raw_scan(project, sandbox, *, publish_live_report=False):
     baseline = active_sandbox(project) if sandbox else None
     root = baseline / 'scan' if sandbox else project.resolve(strict=True)
-    report = scan_data(root)
+    report = scan(root) if publish_live_report else scan_data(root)
+    if publish_live_report:
+        write_report(root.parent / 'scan-report.json', report)
     report['active_release'] = baseline.name if baseline is not None else None
     report['graph'] = dependency_graph(root, report['inventory'])
     return report
@@ -66,9 +68,9 @@ def dependency_graph(root, inventory):
     return graph
 
 
-def release_session(store: Path, candidate: str, baseline: str):
+def release_session(store: Path, candidate: str, baseline: str, *, external_checks=False):
     """Hold the legacy release lock for one Java-controlled check and activation transaction."""
-    config = json.loads((store / 'checks.json').read_text())
+    config = None if external_checks else json.loads((store / 'checks.json').read_text())
     expected = active_sandbox(store)
     if expected.name != baseline:
         raise ValueError('Active release changed after the baseline scan')
@@ -85,31 +87,35 @@ def release_session(store: Path, candidate: str, baseline: str):
             reply(project=str(staged_scan))
             for line in sys.stdin:
                 operation = line.strip()
-                if operation == 'test' and not activated:
+                if operation == 'test' and not activated and not external_checks:
                     tests = _check(config['test'], staged, 'test', timeout=300)
                     preflight = False
                     reply(ok=tests)
                 elif operation == 'preflight' and tests and not activated:
                     preflight = _check(config['health'], staged, 'preflight')
                     reply(ok=preflight)
-                elif operation == 'activate' and preflight and not activated:
+                elif operation == 'activate' and (preflight or external_checks) and not activated:
                     activated = True
-                    _link(pointer, staged)
+                    if not external_checks:
+                        _link(pointer, staged)
                     reply(ok=True)
-                elif operation == 'health' and activated:
+                elif operation == 'health' and activated and not external_checks:
                     healthy = _check(config['health'], pointer, 'active')
                     reply(ok=healthy)
-                elif operation == 'commit' and activated and healthy:
+                elif operation == 'commit' and activated and (healthy or external_checks):
+                    if external_checks:
+                        _link(pointer, staged)
                     activated = False
                     reply(ok=True)
                     return
                 elif operation == 'rollback' and activated:
-                    _link(pointer, prior)
+                    if not external_checks:
+                        _link(pointer, prior)
                     activated = False
                     reply(ok=True)
                     return
                 else:
                     raise ValueError(f'Invalid release session operation: {operation}')
         finally:
-            if activated:
+            if activated and not external_checks:
                 _link(pointer, prior)

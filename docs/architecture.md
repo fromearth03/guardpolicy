@@ -114,3 +114,12 @@ sources and tools for deterministic release scenarios and the real Python bridge
 for lock contention, activation, rollback and abandoned transactions. The Python
 suite covers the existing CLI components, dependency adapters and webhook behavior.
 See [the bug log](bug-log.md) for reproduced failures.
+
+## Live deployment kit
+
+An operator can opt a sandbox into live deployment with `--deploy-hook FILE`.
+`CommandContext` runs the configured argument arrays and records each outcome
+and bounded output in the decision log. The Python session still holds the
+release-store lock. For a live deployment it commits the pointer only after
+Java verifies health through the proxy. For deployment, Compose, and the local
+promotion and rollback proof, see the [deployment kit](../deploy/README.md).

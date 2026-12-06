@@ -39,6 +39,24 @@ public final class AgentSupervisor implements AutoCloseable {
      */
     public AgentSupervisor(Collection<Path> projects, Engine.ParseResult policy, AdvisorySource scanner,
                            RemediationTool updater, boolean exposed, Path logFile) throws IOException {
+        this(projects, policy, scanner, updater, exposed, logFile, null);
+    }
+
+    /**
+     * Starts workers with optional live deployment commands.
+     * @param projects nonempty distinct absolute normalized paths
+     * @param policy parsed deployment policy
+     * @param scanner concurrent advisory source
+     * @param updater concurrent sandbox tool, or null for scan-only reporting
+     * @param exposed whether each watched project is externally exposed
+     * @param logFile unused path for this run's decision log
+     * @param hook optional operator-owned live commands for sandbox projects
+     * @throws IOException if the decision log cannot be created
+     * Postcondition: all workers can accept scans and scheduling is initially idle.
+     */
+    public AgentSupervisor(Collection<Path> projects, Engine.ParseResult policy, AdvisorySource scanner,
+                           RemediationTool updater, boolean exposed, Path logFile, DeployHook hook) throws IOException {
+        if (hook != null && updater == null) throw new IllegalArgumentException("Live hooks require a sandbox updater");
         var configured = List.copyOf(projects);
         if (configured.isEmpty() || new HashSet<>(configured).size() != configured.size()
                 || configured.stream().anyMatch(path -> !path.isAbsolute() || !path.equals(path.normalize())))
@@ -48,7 +66,7 @@ public final class AgentSupervisor implements AutoCloseable {
         log = new DecisionLog(logFile);
         Map<Path, ProjectAgentWorker> byProject = new LinkedHashMap<>();
         for (Path project : configured)
-            byProject.put(project, new ProjectAgentWorker(project, registry, log, policy, scanner, updater, exposed));
+            byProject.put(project, new ProjectAgentWorker(project, registry, log, policy, scanner, updater, exposed, hook));
         workers = Collections.unmodifiableMap(byProject);
         executor = Executors.newFixedThreadPool(workers.size(), Thread.ofPlatform().name("guardpolicy-project-", 1).factory());
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("guardpolicy-scheduler").factory());
@@ -64,9 +82,23 @@ public final class AgentSupervisor implements AutoCloseable {
      * Postcondition: at most one timer-triggered scan per project is outstanding.
      */
     public synchronized void startSchedule(Duration interval) {
+        startSchedule(interval, Duration.ZERO);
+    }
+
+    /**
+     * Schedules periodic scans with a configurable first tick.
+     * @param interval positive whole-second period
+     * @param initialDelay nonnegative whole seconds before the first scheduled scan
+     * @throws IllegalArgumentException if either duration is invalid
+     * @throws IllegalStateException if already started or closed
+     * Postcondition: at most one timer-triggered scan per project is outstanding.
+     */
+    public synchronized void startSchedule(Duration interval, Duration initialDelay) {
         if (closed || scheduled) throw new IllegalStateException("Scheduling already started or closed");
         if (interval.isNegative() || interval.getSeconds() == 0 || interval.getNano() != 0)
             throw new IllegalArgumentException("Interval must be a positive whole number of seconds");
+        if (initialDelay.isNegative() || initialDelay.getNano() != 0)
+            throw new IllegalArgumentException("Initial scan delay must be a nonnegative whole number of seconds");
         Map<Path, AtomicBoolean> pending = new HashMap<>();
         workers.keySet().forEach(path -> pending.put(path, new AtomicBoolean()));
         timer.scheduleWithFixedDelay(() -> pending.forEach((project, outstanding) -> {
@@ -77,7 +109,7 @@ public final class AgentSupervisor implements AutoCloseable {
                     outstanding.set(false);
                 }
             }
-        }), 0, interval.getSeconds(), TimeUnit.SECONDS);
+        }), initialDelay.getSeconds(), interval.getSeconds(), TimeUnit.SECONDS);
         scheduled = true;
     }
 

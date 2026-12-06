@@ -12,3 +12,6 @@ training/.venv/
 *.log
 *.key
 *.pem
+/deploy/.local/
+/secrets/
+/state/

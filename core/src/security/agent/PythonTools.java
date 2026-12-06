@@ -19,6 +19,7 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
     private static final Gson JSON = new Gson();
     private final Path root;
     private final Set<Path> sandboxes;
+    private final boolean live;
 
     /**
      * Configures the Python package location and watched release stores.
@@ -28,14 +29,27 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
      * Postcondition: modifications to the input set cannot change the configuration.
      */
     public PythonTools(Path root, Set<Path> sandboxes) {
+        this(root, sandboxes, false);
+    }
+
+    /**
+     * Configures the bridge for a Java-controlled live deployment or the legacy sandbox.
+     * @param root repository directory containing agent/__main__.py
+     * @param sandboxes normalized absolute opted-in sandbox paths
+     * @param live whether Java supplies release checks and publishes active scan reports
+     * Postcondition: modifications to the input set cannot change the configuration.
+     */
+    public PythonTools(Path root, Set<Path> sandboxes, boolean live) {
         this.root = Objects.requireNonNull(root).toAbsolutePath().normalize();
         this.sandboxes = Set.copyOf(sandboxes);
+        this.live = live;
     }
 
     /** {@inheritDoc} */
     @Override public ScanEvent scan(ScanRequest request) throws IOException, InterruptedException {
         List<String> args = new ArrayList<>(List.of("scan", request.project().toString(), "--raw-json"));
         if (sandboxes.contains(request.project())) args.add("--sandbox");
+        if (live) args.add("--publish-live-report");
         try {
             JsonObject data = invoke(null, 300, args);
             return readScan(request, data);
@@ -80,7 +94,9 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
      */
     ReleaseTransaction openRelease(Path project, String candidate, String baseline)
             throws IOException, InterruptedException {
-        Process process = builder(List.of("release-session", project.toString(), candidate, baseline)).start();
+        var args = new ArrayList<>(List.of("release-session", project.toString(), candidate, baseline));
+        if (live) args.add("--external-checks");
+        Process process = builder(args).start();
         var session = new PythonRelease(process, candidate);
         try {
             session.inventory = Path.of(session.response().get("project").getAsString());
@@ -148,6 +164,8 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         var builder = new ProcessBuilder(command).directory(root.toFile())
             .redirectError(ProcessBuilder.Redirect.INHERIT);
         builder.environment().remove("GUARDPOLICY_WEBHOOK_SECRET");
+        if (live) builder.environment().put("JAVA_TOOL_OPTIONS",
+            "-Xms8m -Xmx32m -XX:+UseSerialGC -XX:ActiveProcessorCount=1 -XX:ReservedCodeCacheSize=16m");
         return builder;
     }
 

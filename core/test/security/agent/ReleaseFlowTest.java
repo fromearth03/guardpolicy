@@ -1,5 +1,6 @@
 package security.agent;
 
+import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.file.*;
 import java.time.Instant;
@@ -122,12 +123,78 @@ class ReleaseFlowTest {
         assertEquals("promoted", matching.run(policy(), alias, true).status());
     }
 
+    @Test void liveHookRunsTestsBuildReadinessAndSwitchInOrder() throws Exception {
+        var scenario = new Scenario();
+        scenario.hook = fakeHook("none");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("promoted", decision.status());
+        assertEquals(List.of("test", "build", "start", "preflight", "activate", "health"),
+            decision.deployHooks().stream().map(Decision.HookResult::step).toList());
+        assertTrue(decision.deployHooks().stream().allMatch(result -> result.status().equals("passed")));
+        assertEquals("stage", scenario.calls.getFirst());
+        assertTrue(scenario.calls.indexOf("rescan") < scenario.calls.indexOf("activate"));
+        assertEquals("test baseline candidate", decision.deployHooks().getFirst().output());
+        assertTrue(Files.readString(scenario.project.resolve("release-result.json")).contains("\"activation_health_ok\":true"));
+    }
+
+    @Test void livePreflightFailurePreventsSwitch() throws Exception {
+        var scenario = new Scenario();
+        scenario.hook = fakeHook("preflight");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("blocked", decision.status());
+        assertEquals("baseline", decision.activeRelease());
+        assertFalse(scenario.calls.contains("activate"));
+        assertEquals(new Decision.HookResult("preflight", "failed", "preflight baseline candidate"),
+            decision.deployHooks().getLast());
+    }
+
+    @Test void livePostSwitchFailureRecordsRollbackAndRestoresBaseline() throws Exception {
+        var scenario = new Scenario();
+        scenario.hook = fakeHook("health");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("rolled_back", decision.status());
+        assertEquals("baseline", decision.activeRelease());
+        assertTrue(decision.actions().contains("rollback"));
+        assertEquals(List.of("stage", "rescan", "activate", "rollback", "close"), scenario.calls);
+        assertEquals(new Decision.HookResult("health", "failed", "health baseline candidate"), decision.deployHooks().get(5));
+        assertEquals(new Decision.HookResult("rollback", "passed", "rollback baseline candidate"), decision.deployHooks().getLast());
+    }
+
+    @Test void liveHookTimeoutCapturesOutputAndPreventsSwitch() throws Exception {
+        var scenario = new Scenario();
+        scenario.hook = fakeHook("timeout");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("blocked", decision.status());
+        assertEquals("baseline", decision.activeRelease());
+        assertFalse(scenario.calls.contains("activate"));
+        assertEquals(new Decision.HookResult("preflight", "timed_out", "preflight baseline candidate"),
+            decision.deployHooks().getLast());
+    }
+
+    private DeployHook fakeHook(String failure) throws IOException {
+        Path script = workspace.resolve("fake-hook.sh");
+        Files.writeString(script, """
+            printf '%s %s %s\n' "$1" "$GUARDPOLICY_BASELINE" "$GUARDPOLICY_CANDIDATE"
+            if [ "$1" = preflight ] && [ "$2" = timeout ]; then sleep 20; fi
+            [ "$1" != "$2" ]
+            """);
+        var config = new LinkedHashMap<String, Object>();
+        for (String step : List.of("test", "build", "start", "preflight", "activate", "health", "rollback")) {
+            config.put(step, Map.of("command", List.of("/bin/sh", script.toString(), step, failure),
+                "timeoutSeconds", step.equals("preflight") && failure.equals("timeout") ? 1 : 5));
+        }
+        Path file = workspace.resolve("hook.json");
+        Files.writeString(file, new Gson().toJson(config));
+        return DeployHook.load(file);
+    }
+
     private static Engine.ParseResult policy() throws IOException {
         return Engine.parseRecovering(Files.readString(Path.of("core/deployment.guard")));
     }
 
     private final class Scenario {
         final List<String> calls = Collections.synchronizedList(new ArrayList<>());
+        DeployHook hook;
         boolean tests = true;
         boolean preflight = true;
         boolean healthy = true;
@@ -167,8 +234,9 @@ class ReleaseFlowTest {
                     @Override public void close() { calls.add("close"); }
                 };
             };
+            Files.createDirectories(project);
             try (var supervisor = new AgentSupervisor(List.of(project), policy, source, sandbox ? updater : null,
-                    false, workspace.resolve(UUID.randomUUID() + ".json"))) {
+                    false, workspace.resolve(UUID.randomUUID() + ".json"), hook)) {
                 var result = alert == null ? supervisor.scanNow(project) : supervisor.webhook(project, alert);
                 var decision = result.get(5, TimeUnit.SECONDS);
                 finalHealth = supervisor.health(project);
