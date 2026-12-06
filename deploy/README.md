@@ -44,11 +44,11 @@ EOF_ENV
 chmod 600 .env
 
 docker compose version
-docker compose -f deploy/compose.yml build agent
-docker compose -f deploy/compose.yml build dashboard
-docker compose -f deploy/compose.yml build smee
-docker compose -f deploy/compose.yml up -d --no-build
-docker compose -f deploy/compose.yml logs --tail 50 agent smee
+docker compose --env-file .env -f deploy/compose.yml build agent
+docker compose --env-file .env -f deploy/compose.yml build dashboard
+docker compose --env-file .env -f deploy/compose.yml build smee
+docker compose --env-file .env -f deploy/compose.yml up -d --no-build
+docker compose --env-file .env -f deploy/compose.yml logs --tail 50 agent smee
 ```
 
 Build the images before starting the demo. On a busy 1 GB VM, you can run the same three builds on an x86_64 laptop, transfer `docker save gp-agent:local gp-dashboard:local gp-smee:local` output into `~/guardpolicy-demo`, and use `docker load` there. The app itself is built on the VM from each release. Its Dockerfile copies the verified source, lockfile and npm install tree without running a build command in Docker. Docker's image downloads, daemon and builder use additional host resources. The capped demo containers total 368 MiB with both app colours running and 424 MiB (444,596,224 bytes) while the isolated 104 MiB test container replaces the idle colour. The active colour keeps serving during tests.
@@ -68,15 +68,15 @@ The first scheduled scan starts after one interval, so capture the baseline firs
 ```bash
 curl -fsS http://127.0.0.1:18080/health
 
-docker compose -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
+docker compose --env-file .env -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
 
-docker compose -f deploy/compose.yml logs -f agent
+docker compose --env-file .env -f deploy/compose.yml logs -f agent
 ```
 
 Check the decision log under `state/reports/`, the dashboard Maintenance page, and the endpoint below for the live release and installed versions. A scheduled scan provides the same verification path if the webhook is missed.
 
 ```bash
-docker compose -f deploy/compose.yml exec -T agent deploy/bin/status.sh
+docker compose --env-file .env -f deploy/compose.yml exec -T agent deploy/bin/status.sh
 curl -fsS http://127.0.0.1:18080/health
 curl -fsS http://127.0.0.1:8765/api/release
 ```
@@ -85,13 +85,13 @@ For automatic rollback, use a fresh baseline and create the one-use marker befor
 
 ```bash
 touch state/fail-next-health
-docker compose -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
+docker compose --env-file .env -f deploy/compose.yml exec -T agent python3 deploy/bin/send-demo-alert.py
 ```
 
 To manually restore the previous release, run this while the agent is idle. It takes the release lock and checks health before updating the committed pointer. The scheduler can retry an eligible update after a rollback.
 
 ```bash
-docker compose -f deploy/compose.yml exec -T agent deploy/bin/rollback.sh
+docker compose --env-file .env -f deploy/compose.yml exec -T agent deploy/bin/rollback.sh
 ```
 
 ## Release files and security boundary
@@ -108,7 +108,7 @@ Run these from the worktree root. The proof uses a local Smee-compatible event r
 mkdir -p deploy/.local/docker
 export DOCKER_CONFIG="$PWD/deploy/.local/docker"
 export GP_ROOT="$PWD/deploy/.local/build" GP_REPO=guardpolicy/demo-shop SMEE_URL=http://127.0.0.1:3001
-docker compose -f deploy/compose.yml build
+docker compose --env-file .env -f deploy/compose.yml build
 bash deploy/local/proof.sh
 ```
 
