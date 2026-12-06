@@ -68,7 +68,7 @@ class EngineRecoveryTest {
 
     @Test void sourceFixRequiresPermissionToPromote() throws Exception {
         var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
-        assertEquals(10, policy.size());
+        assertEquals(11, policy.size());
         var inputs = new java.util.HashMap<>(event(false).values());
         inputs.put("cvss", 0.0);
         inputs.put("tests_passed", true);
@@ -81,6 +81,24 @@ class EngineRecoveryTest {
         assertTrue(sourceOnly.evaluate(verified).actions().isEmpty());
         inputs.put("scan_ok", false);
         assertFalse(policy.evaluate(new Engine.Event(inputs)).actions().contains(Engine.Action.open_fix_pr));
+    }
+
+    @Test void sourcePolicyUsesInclusiveBoundaryAndDefaultsForLegacyEvents() throws Exception {
+        var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
+        var source = new java.util.HashMap<>(event(false).values());
+        source.put("affected", false);
+        assertTrue(policy.evaluate(new Engine.Event(source)).actions().isEmpty());
+        source.put("source_review", true);
+        source.put("source_score", Math.nextDown(0.5));
+        assertTrue(policy.evaluate(new Engine.Event(source)).actions().isEmpty());
+        source.put("source_score", 0.5);
+        var result = policy.evaluate(new Engine.Event(source));
+        assertEquals(List.of("11 Review suspicious source"), result.matchedRules());
+        assertEquals(List.of(Engine.Action.alert, Engine.Action.urgent_review), result.actions());
+        source.put("source_score", Double.NaN);
+        assertThrows(IllegalArgumentException.class, () -> new Engine.Event(source));
+        assertThrows(IllegalArgumentException.class, () -> Engine.parse(
+            "RULE \"out of range\" WHEN source_score > 1.01 THEN alert;"));
     }
 
     private static Engine.Event event(boolean deployed) {

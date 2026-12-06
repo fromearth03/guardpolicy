@@ -77,24 +77,38 @@ def read_json(path):
         return None
 
 
+def decision_logs(directory):
+    # AgentMain creates a fresh default log per run and atomically replaces it on updates.
+    candidates = []
+    for path in directory.glob('agent-events-*.json'):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if S_ISREG(info.st_mode):
+            candidates.append((info.st_mtime_ns, path))
+    return [path for _, path in sorted(candidates, reverse=True)]
+
+
 def agent_events(directory, configured_log):
     if configured_log is None:
-        # AgentMain creates a fresh default log per run and atomically replaces it on updates.
-        candidates = []
-        for path in directory.glob('agent-events-*.json'):
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue
-            if S_ISREG(info.st_mode):
-                candidates.append((info.st_mtime_ns, path))
-        configured_log = max(candidates, default=(0, None))[1]
+        configured_log = next(iter(decision_logs(directory)), None)
     if configured_log is None:
         return None
     events = read_json(configured_log)
     if events is not None and (not isinstance(events, list) or any(not isinstance(event, dict) for event in events)):
         raise ValueError('Expected a Java agent decision log array')
     return events
+
+
+def latest_source_review(directory, configured_log):
+    for path in [configured_log] if configured_log else decision_logs(directory):
+        for event in reversed(agent_events(directory, path) or []):
+            evidence = event.get('sourceReview')
+            if event.get('source') == 'SOURCE_REVIEW' and event.get('status') == 'reviewed' and evidence:
+                return {**evidence['report'], 'timestamp': event['timestamp'],
+                        'run_id': str(evidence['run']['id']), 'repository': evidence['run']['repository']}
+    return None
 
 
 def source_review(report, configured_review, root):
@@ -160,6 +174,7 @@ def serve(report: Path, port: int, release: Path | None = None, *,
     log_path = Path(log_path) if log_path else None
     review_path = Path(review_path) if review_path else None
     review_root = Path(review_root).resolve() if review_root else None
+    decision_dir = release_store.parent / 'reports' if release_store is not None else Path('data')
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -186,9 +201,11 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                 elif route == '/api/health':
                     data = json.dumps(live_status(endpoint, release_store)).encode()
                 elif route == '/api/agent-log':
-                    data = json.dumps(agent_events(Path('data'), log_path), allow_nan=False).encode()
+                    data = json.dumps(agent_events(decision_dir, log_path), allow_nan=False).encode()
                 elif route == '/api/source-review':
-                    data = json.dumps(source_review(report, review_path, review_root), allow_nan=False).encode()
+                    automatic = None if review_path else latest_source_review(decision_dir, log_path)
+                    review = automatic if automatic is not None else source_review(report, review_path, review_root)
+                    data = json.dumps(review, allow_nan=False).encode()
                 else:
                     data = path.read_bytes() if path else b'null'
             except FileNotFoundError:

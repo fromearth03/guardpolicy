@@ -23,7 +23,9 @@ public final class Engine {
         Map.entry("exploit", Kind.BOOLEAN), Map.entry("exposed", Kind.BOOLEAN),
         Map.entry("patch_available", Kind.BOOLEAN), Map.entry("tests_passed", Kind.BOOLEAN),
         Map.entry("health_ok", Kind.BOOLEAN), Map.entry("patch_verified", Kind.BOOLEAN),
-        Map.entry("scan_ok", Kind.BOOLEAN), Map.entry("candidate_deployed", Kind.BOOLEAN));
+        Map.entry("scan_ok", Kind.BOOLEAN), Map.entry("candidate_deployed", Kind.BOOLEAN),
+        Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER));
+    private static final Map<String, Object> SOURCE_DEFAULTS = Map.of("source_review", false, "source_score", 0.0);
 
     /** Immutable telemetry. AF: values map field names to one complete vulnerability observation.
      * RI: keys equal SCHEMA, values have declared types and valid ranges, and IDs are well formed.
@@ -40,7 +42,9 @@ public final class Engine {
          */
         public Event {
             Objects.requireNonNull(values, "values");
-            values = Map.copyOf(values);
+            var complete = new HashMap<>(SOURCE_DEFAULTS);
+            complete.putAll(values);
+            values = Map.copyOf(complete);
             if (!valid(values)) throw new IllegalArgumentException("Invalid event: fields, types, CVE, or score ranges");
             assert valid(values);
         }
@@ -54,7 +58,8 @@ public final class Engine {
             }
             return ((String)v.get("cve")).matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
                 && (double)v.get("cvss") >= 0 && (double)v.get("cvss") <= 10
-                && (double)v.get("epss") >= 0 && (double)v.get("epss") <= 1;
+                && (double)v.get("epss") >= 0 && (double)v.get("epss") <= 1
+                && (double)v.get("source_score") >= 0 && (double)v.get("source_score") <= 1;
         }
         /**
          * Returns the telemetry values.
@@ -421,10 +426,13 @@ public final class Engine {
         Properties p = new Properties();
         try (Reader reader = Files.newBufferedReader(path)) { p.load(reader); }
         Map<String, Object> values = new HashMap<>();
-        if (!p.stringPropertyNames().equals(SCHEMA.keySet()))
-            throw new IllegalArgumentException("Event must contain exactly these fields: " + new TreeSet<>(SCHEMA.keySet()));
+        if (!SCHEMA.keySet().containsAll(p.stringPropertyNames()))
+            throw new IllegalArgumentException("Unknown event field");
         for (var entry : SCHEMA.entrySet()) {
-            String key = entry.getKey(), text = p.getProperty(key).trim();
+            String key = entry.getKey(), property = p.getProperty(key);
+            if (property == null && SOURCE_DEFAULTS.containsKey(key)) continue;
+            if (property == null) throw new IllegalArgumentException("Missing event field: " + key);
+            String text = property.trim();
             Object value = switch (entry.getValue()) {
                 case TEXT -> text;
                 case NUMBER -> Double.parseDouble(text);

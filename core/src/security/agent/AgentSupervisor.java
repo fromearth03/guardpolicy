@@ -139,6 +139,17 @@ public final class AgentSupervisor implements AutoCloseable {
     }
 
     /**
+     * Queues a source review after signature and workflow verification.
+     * @param project watched normalized absolute path
+     * @param run verified workflow run identity
+     * @return completion after the source review is recorded
+     * @throws RejectedExecutionException if the queue is full or closed
+     */
+    synchronized CompletableFuture<Decision> sourceReview(Path project, WorkflowRun run) {
+        return worker(project).enqueue(new ScanRequest(project, ScanEvent.Source.SOURCE_REVIEW, null, run), null);
+    }
+
+    /**
      * Queues scanner telemetry obtained by an in-process caller.
      * @param observation nonnull scan for a watched project
      * @return completion after the decision is recorded

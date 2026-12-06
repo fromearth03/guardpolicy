@@ -6,9 +6,22 @@ import unittest
 
 from agent.controller import write_report
 from agent.review import import_findings
+from agent.review import SUPPORTED as REVIEW_EXTENSIONS
 from linevul.infer import build_report
 from linevul.model import rank_lines
-from linevul.source import FunctionSpan, extract_functions, project_functions
+from linevul.source import FunctionSpan, SUPPORTED, extract_functions, project_files, project_functions
+
+
+class VendorTests(unittest.TestCase):
+    def test_demo_workflow_vendors_only_the_current_inference_files(self):
+        root = Path(__file__).resolve().parents[1]
+        vendor = root / 'deploy/demo-app/.github/guardpolicy-linevul/linevul'
+        names = {'infer.py', 'model.py', 'source.py', 'provenance.json'}
+        self.assertEqual(names, {path.name for path in vendor.iterdir() if path.is_file()})
+        for name in names:
+            with self.subTest(name=name):
+                self.assertEqual((root / 'linevul' / name).read_bytes(), (vendor / name).read_bytes())
+        self.assertEqual(REVIEW_EXTENSIONS, SUPPORTED)
 
 
 class ExtractorTests(unittest.TestCase):
@@ -75,6 +88,18 @@ const auto fn = [](int n) { return n; };
             spans.write_text('[{"file":"../outside.cpp","start":1,"end":1}]')
             with self.assertRaisesRegex(ValueError, 'inside the selected project'):
                 project_functions(project, spans)
+
+    def test_review_selects_changed_regular_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ('native.cpp', 'unchanged.c', 'README.md'):
+                (root / name).write_text('int f() { return 0; }')
+            (root / 'link.c').symlink_to(root / 'unchanged.c')
+            files = project_files(root, ['native.cpp', 'link.c', 'README.md', 'native.cpp'])
+            self.assertEqual(['link.c', 'native.cpp'], files)
+            functions, skipped = project_functions(root, files=files)
+            self.assertEqual(['native.cpp'], [function.file for function in functions])
+            self.assertEqual(['link.c'], [entry['file'] for entry in skipped])
 
 
 class ReportTests(unittest.TestCase):

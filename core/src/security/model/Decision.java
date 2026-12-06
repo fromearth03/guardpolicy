@@ -15,10 +15,12 @@ import java.util.List;
  * @param activeRelease last confirmed active release, or null
  * @param deployHooks live command outcomes in execution order
  * @param sourceFix source pull request outcome, or null when the action did not run
+ * @param sourceReview imported workflow evidence, or null for other decisions
  */
 public record Decision(String project, ScanEvent.Source source, String timestamp, String status,
                        List<String> matchedRules, List<String> actions, List<String> suppressed,
-                       List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks, SourceFix sourceFix) {
+                       List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks, SourceFix sourceFix,
+                       SourceReview sourceReview) {
     /**
      * Takes immutable copies of decision evidence.
      * @param project watched project path
@@ -32,6 +34,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param activeRelease confirmed active release, or null
      * @param deployHooks live command outcomes in execution order
      * @param sourceFix source pull request outcome, or null
+     * @param sourceReview imported source evidence, or null
      * @throws NullPointerException if any list or its element is null
      * Postcondition: later input edits cannot change the decision.
      */
@@ -59,7 +62,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
                     List<FindingPath> paths, String activeRelease) {
-        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of(), null);
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of(), null, null);
     }
 
     /**
@@ -79,7 +82,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
                     List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks) {
-        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, deployHooks, null);
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, deployHooks, null, null);
     }
 
     /**

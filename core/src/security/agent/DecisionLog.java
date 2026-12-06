@@ -2,12 +2,14 @@ package security.agent;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import security.model.Decision;
+import security.model.WorkflowRun;
 
 /**
  * AF: the list is the publication-ordered history of decisions from this run. The file
@@ -84,5 +86,42 @@ final class DecisionLog {
         int size = decisions.size();
         assert checkRep();
         return size;
+    }
+
+    /**
+     * Looks for a successful import in this log or a prior agent run in the same directory.
+     * @param run workflow run identity
+     * @return the recorded decision, or null if the run is new
+     * @throws IOException if the history cannot be read
+     */
+    synchronized Decision imported(WorkflowRun run) throws IOException {
+        for (Decision decision : decisions) {
+            if (sameRun(decision, run)) return decision;
+        }
+        try (var logs = Files.newDirectoryStream(path.getParent(), "agent-events-*.json")) {
+            for (Path file : logs) {
+                if (file.equals(path) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (var reader = JSON.newJsonReader(Files.newBufferedReader(file))) {
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        JsonObject entry = JSON.fromJson(reader, JsonObject.class);
+                        if (entry != null && entry.has("sourceReview")) {
+                            Decision decision = JSON.fromJson(entry, Decision.class);
+                            if (sameRun(decision, run)) return decision;
+                        }
+                    }
+                    reader.endArray();
+                } catch (NoSuchFileException removed) {
+                    // Old reports may be removed while rotating the log directory.
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean sameRun(Decision decision, WorkflowRun run) {
+        if (decision == null || decision.sourceReview() == null || !"reviewed".equals(decision.status())) return false;
+        var recorded = decision.sourceReview().run();
+        return recorded.id() == run.id() && recorded.repository().equals(run.repository());
     }
 }

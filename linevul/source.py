@@ -5,9 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from agent.review import SUPPORTED
-
-
+SUPPORTED = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
 LEXEMES = re.compile(
     r'^[ \t]*\#(?:\\\n|[^\n])*|//(?:\\\n|[^\n])*|/\*[\s\S]*?\*/'
     r'|\b(?:u8|u|U|L)?R"(?P<delimiter>[^\s()\\]{0,16})\([\s\S]*?\)(?P=delimiter)"'
@@ -103,7 +101,7 @@ def extract_functions(file: str, code: str) -> list[FunctionSpan]:
     return spans
 
 
-def project_functions(project: Path, spans: Path | None = None):
+def project_functions(project: Path, spans: Path | None = None, *, files=None):
     root = project.resolve(strict=True)
     if not root.is_dir():
         raise ValueError('Expected a C/C++ project directory')
@@ -129,12 +127,27 @@ def project_functions(project: Path, spans: Path | None = None):
             functions.append(FunctionSpan(relative.as_posix(), start, end, '\n'.join(lines[start - 1:end])))
         return functions, skipped
 
-    for source in sorted(root.rglob('*')):
-        if source.suffix.lower() not in SUPPORTED or source.is_symlink() or not source.is_file():
-            continue
-        relative = source.relative_to(root).as_posix()
+    for relative in project_files(root, files):
+        source = root / relative
         try:
+            if source.resolve() != source or not source.is_file():
+                raise ValueError('Expected a regular source file without symlinks')
             functions.extend(extract_functions(relative, source.read_text(encoding='utf-8')))
         except (OSError, ValueError) as error:
             skipped.append({'file': relative, 'reason': str(error)})
     return functions, skipped
+
+
+def project_files(root, files=None):
+    if files is None:
+        files = (path.relative_to(root).as_posix() for path in root.rglob('*')
+                 if not path.is_symlink() and path.is_file())
+    selected = set()
+    for filename in files:
+        path = Path(filename)
+        if path.suffix.lower() not in SUPPORTED:
+            continue
+        if path.is_absolute() or '..' in path.parts or path.as_posix() != filename:
+            raise ValueError('Expected a project-relative source path')
+        selected.add(filename)
+    return sorted(selected)
