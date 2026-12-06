@@ -341,13 +341,33 @@ function renderReport() {
   renderSourceReview();
 }
 
+function renderAlert(alert, failed) {
+  const states = {scanning: 'Checking installed versions', no_verified_match: 'No confirmed version match',
+    repairing: 'Preparing and testing update', match_verified: 'Affected version confirmed',
+    scan_incomplete: 'Scan incomplete', failed: 'Processing failed',
+    ...releaseLabels};
+  $('alert-status').textContent = alert ? states[alert.status] || alert.status
+    : failed ? 'Alert status unavailable.' : 'No alert received yet.';
+  const target = $('alert-details');
+  target.replaceChildren();
+  if (alert) {
+    target.append(detailRow('Repository', alert.repository), detailRow('Package', alert.package),
+      detailRow('Advisory', alert.advisories.join(', ')), detailRow('Received', dateLabel(alert.received_at)));
+    if (alert.matches?.length) {
+      const versions = [...new Set(alert.matches.map(([, version]) => version))];
+      target.append(detailRow('Affected version', versions.join(', ')));
+    }
+    if (alert.finished_at) target.append(detailRow('Finished', dateLabel(alert.finished_at)));
+  }
+}
+
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
   $('refresh').disabled = true;
   try {
-    const [scanResult, releaseResult, healthResult] = await Promise.allSettled(
-      ['/api/report', '/api/release', '/api/health'].map(async url => {
+    const [scanResult, releaseResult, healthResult, alertResult] = await Promise.allSettled(
+      ['/api/report', '/api/release', '/api/health', '/api/alert'].map(async url => {
         const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(7000)});
         if (!response.ok) throw new Error('Unable to load status');
         return response.json();
@@ -369,6 +389,7 @@ async function refresh() {
       releaseVersion = version;
     }
     renderSystem(healthResult.value, release, releaseFailed);
+    renderAlert(alertResult.value, alertResult.status === 'rejected');
   } finally {
     $('refresh').disabled = false;
     refreshing = false;

@@ -32,7 +32,8 @@ def _check(command, path, phase):
         return False
 
 
-def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None):
+def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None,
+            expected_active: Path | None = None):
     """Scan and check a staged release, then atomically update the active pointer."""
     store = store.resolve(strict=True)
     versions = (store / 'versions').resolve(strict=True)
@@ -49,6 +50,8 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
         prior = active.resolve(strict=True)
         if prior.parent != versions or prior == candidate:
             raise ValueError('Expected distinct active and candidate releases within the store')
+        if expected_active is not None and prior != expected_active:
+            raise ValueError('Active release changed while preparing the update')
         def inventory_path(release):
             if inventory_subdir is None:
                 return release

@@ -61,7 +61,7 @@ def live_status(endpoint, store):
 
 
 def serve(report: Path, port: int, release: Path | None = None, *,
-          release_store: Path | None = None, health_url: str | None = None):
+          release_store: Path | None = None, health_url: str | None = None, alert_report: Path | None = None):
     endpoint = health_endpoint(health_url) if health_url is not None else None
     if release is None and release_store is not None:
         release = release_store / 'release-result.json'
@@ -75,6 +75,7 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                 '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
                 '/api/report': (report, 'application/json'),
                 '/api/release': (release, 'application/json'),
+                '/api/alert': (alert_report, 'application/json'),
                 '/api/health': (None, 'application/json'),
             }
             if route not in assets:
@@ -87,7 +88,7 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                 else:
                     data = path.read_bytes() if path else b'null'
             except FileNotFoundError:
-                if route not in ('/api/report', '/api/release'):
+                if route not in ('/api/report', '/api/release', '/api/alert'):
                     self.send_error(404)
                     return
                 data = b'null'

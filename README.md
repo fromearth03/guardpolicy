@@ -43,6 +43,35 @@ environment-specific packages, and dependencies whose versions are managed exter
 Coverage notices fail the CI gate. A candidate rescan verifies the full staged inventory
 before promotion.
 
+## Scan as soon as a Dependabot alert arrives
+
+Run the webhook listener with a repository and its local project path. Put the shared
+secret in the process environment as `GUARDPOLICY_WEBHOOK_SECRET` (at least 32 bytes).
+
+```bash
+python3 -m agent listen owner/application /path/to/project
+```
+
+Configure the repository's Dependabot alerts and send its `dependabot_alert` webhook to
+`/webhook/github` through your public HTTPS reverse proxy. Forward that path to the
+listener at `127.0.0.1:8766`. Configure GitHub with the same secret. The listener accepts
+new or reopened alerts, verifies the GitHub signature, and starts work on the persisted
+delivery immediately. The local path is set at startup. A delivery cannot select a target.
+GuardPolicy checks the package version against OSV and matches the alert's GHSA or CVE.
+Run `watch` separately as the fallback for missed alerts and advisories from other feeds.
+The dashboard's Maintenance page displays the latest delivery and its outcome.
+
+For automatic sandbox updates, first use `python3 -m agent repair-demo --prepare-only`.
+Pass the resulting `release_store` path to `listen` instead of a project path and use
+`--sandbox` and a dedicated `--queue` path. Start the dashboard with `--release-store`
+set to the same store. The sandbox uses the same tests, rescan, promotion and rollback
+checks as `repair-demo`. `python3 -m agent watch /path/to/store --sandbox` also applies that
+flow when a scheduled check discovers a match. A project-directory listener scans and
+logs evidence for review.
+
+[Dependabot webhook event](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert) ·
+[Webhook signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+
 ## Update and rollback
 
 With Python, Java, npm, Node.js and Go installed, run the automatic repair in a

@@ -5,8 +5,18 @@ two for the partial update, and zero for the final candidate. The release contro
 blocked the partial update, rolled back after an intentionally failed fixture health check,
 and promoted the clean candidate on a subsequent run. OSV advisories can change.
 
-The 11 automated tests cover all eight inventory adapters, CVSS parsing, feed failure,
-missing evidence and release decisions. The original
+In the webhook rehearsal, the listener accepted a locally signed Dependabot-format
+alert for `GHSA-29mw-wpgm-hmr9` in 6 ms. It matched the installed lodash version via
+OSV, then upgraded lodash `4.17.20` to `4.18.1` and Go JWT `5.2.1` to `5.2.2`.
+Tests and health checks passed, the rescan dropped from six advisory records to zero,
+and the release was promoted 31 seconds after the request. An earlier push with an
+advisory ID absent from the same inventory led to no update. The public GitHub delivery
+and production deployment hooks still need application-specific configuration.
+An independent scheduled watcher run on a fresh sandbox also found six advisory
+records, applied the two updates, and promoted the candidate after a clean rescan.
+
+The 19 automated tests cover all eight inventory adapters, CVSS parsing, feed failure,
+missing evidence, release decisions, and webhook authentication and filtering. The original
 Assignment 2 harness remains in its own folder. Chromium rendered the scan findings
 and the verified release decision using the local dashboard API.
 

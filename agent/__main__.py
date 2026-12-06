@@ -1,7 +1,10 @@
 """Local and CI entry point."""
 import argparse
+from functools import partial
 import json
+import os
 from pathlib import Path
+import re
 import sys
 import subprocess
 import time
@@ -25,6 +28,7 @@ def cli():
             command.add_argument('--gate', action='store_true', help='Fail on findings or incomplete inventory')
         else:
             command.add_argument('--interval', type=int, default=300)
+            command.add_argument('--sandbox', action='store_true', help='Check and update a configured demo release store')
     verify = commands.add_parser('verify', help='Gate a tested candidate against the baseline scan')
     verify.add_argument('baseline', type=Path)
     verify.add_argument('candidate', type=Path)
@@ -36,11 +40,21 @@ def cli():
     release.add_argument('--checks', type=Path, required=True)
     repair = commands.add_parser('repair-demo', help='Update and verify real packages in a new sandbox')
     repair.add_argument('--output', type=Path, default=Path('data/auto-update'))
+    repair.add_argument('--prepare-only', action='store_true', help='Create a baseline for a webhook-triggered demo')
+    listener = commands.add_parser('listen', help='Receive Dependabot webhooks for one configured repository')
+    listener.add_argument('repository', help='GitHub owner/repository')
+    listener.add_argument('target', type=Path, help='Project directory, or release store with --sandbox')
+    listener.add_argument('--sandbox', action='store_true', help='Allow verified updates in a configured demo sandbox')
+    listener.add_argument('--port', type=int, default=8766)
+    listener.add_argument('--output', type=Path, default=Path('data/latest.json'))
+    listener.add_argument('--alert-report', type=Path, default=Path('data/latest-alert.json'))
+    listener.add_argument('--queue', type=Path, default=Path('data/alert-queue.sqlite3'))
     dashboard = commands.add_parser('dashboard', help='Serve reports and service health locally')
     dashboard.add_argument('--report', type=Path, default=Path('data/latest.json'))
     dashboard.add_argument('--release-report', type=Path)
     dashboard.add_argument('--release-store', type=Path, help='Read the live active release and its latest decision')
     dashboard.add_argument('--health-url', help='Probe a local HTTP health endpoint')
+    dashboard.add_argument('--alert-report', type=Path, default=Path('data/latest-alert.json'))
     dashboard.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     try:
@@ -59,19 +73,45 @@ def cli():
             print(json.dumps(result, indent=2))
             return 0 if result['status'] == 'promoted' else 1
         elif args.command == 'repair-demo':
-            from .sandbox_update import repair_demo
+            from .sandbox_update import prepare_sandbox, repair_demo
+            if args.prepare_only:
+                print(json.dumps({'release_store': str(prepare_sandbox(args.output))}))
+                return 0
             store, result = repair_demo(args.output)
             print(json.dumps({'release_store': str(store), **result}, indent=2))
             return 0 if result['status'] == 'promoted' else 1
+        elif args.command == 'listen':
+            from .webhook import process_alert, receive
+            secret = os.environ.pop('GUARDPOLICY_WEBHOOK_SECRET', '')
+            if len(secret.encode()) < 32:
+                raise ValueError('Set GUARDPOLICY_WEBHOOK_SECRET to at least 32 bytes')
+            if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.repository):
+                raise ValueError('Repository must be owner/name')
+            target = args.target.resolve(strict=True)
+            if not target.is_dir():
+                raise ValueError('Configured scan target must be a directory')
+            if args.sandbox:
+                from .sandbox_update import active_sandbox
+                active_sandbox(target)
+            receive(args.repository, secret.encode(), args.port, args.queue, target, args.sandbox,
+                    partial(process_alert, target=target, sandbox=args.sandbox, output=args.output,
+                            receipt_path=args.alert_report))
         elif args.command == 'dashboard':
             from .dashboard import serve
             serve(args.report, args.port, args.release_report,
-                  release_store=args.release_store, health_url=args.health_url)
+                  release_store=args.release_store, health_url=args.health_url, alert_report=args.alert_report)
         else:
             if args.command == 'watch' and args.interval < 60:
                 parser.error('--interval must be at least 60 seconds')
+            sandbox = args.command == 'watch' and args.sandbox
+            if sandbox:
+                from .sandbox_update import repair_sandbox, scan_sandbox
+                store = args.project.resolve(strict=True)
             while True:
-                result = scan(args.project, exposed=args.exposed)
+                if sandbox:
+                    baseline, result = scan_sandbox(store)
+                else:
+                    result = scan(args.project, exposed=args.exposed)
                 if args.source_report:
                     from .review import import_findings
                     result['source_review'] = import_findings(args.project, args.source_report)
@@ -80,6 +120,12 @@ def cli():
                       f"{result['checked_packages']} packages | {len(result['findings'])} findings", flush=True)
                 if args.command == 'scan':
                     return 1 if args.gate and result['status'] != 'clean' else 0
+                if sandbox and result['status'] == 'findings':
+                    try:
+                        decision = repair_sandbox(store, baseline, result)
+                        print(f"Sandbox release: {decision['status']} | active: {decision['active']}", flush=True)
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                        print(f'Sandbox update deferred: {error}', file=sys.stderr, flush=True)
                 time.sleep(args.interval)
     except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f'GuardPolicy: {error}', file=sys.stderr)

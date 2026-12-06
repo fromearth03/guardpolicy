@@ -1,6 +1,7 @@
 """Build and verify real dependency updates for GuardPolicy's owned sandbox fixture."""
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import mkdtemp
+from uuid import uuid4
 
 from .controller import scan, write_report
 from .feeds import fetch_json
@@ -154,21 +156,54 @@ def apply_updates(candidate, changes):
             raise ValueError(f'Unsupported update adapter: {ecosystem}')
 
 
-def repair_demo(output: Path):
-    """Create a new sandbox, update from advisory data and verify the actual resolved versions."""
+def prepare_sandbox(output: Path):
+    """Install a fresh, isolated copy of the demo application."""
     output.mkdir(parents=True, exist_ok=True)
     store = Path(mkdtemp(prefix='sandbox-', dir=output.resolve()))
-    baseline, candidate = store / 'versions/baseline', store / 'versions/candidate'
+    baseline = store / 'versions/baseline'
     shutil.copytree(FIXTURE, baseline)
     run(baseline / 'npm', NPM)
     run(baseline / 'go', ['go', 'mod', 'download'])
-    baseline_scan = scan(generate_inventory(baseline))
-    write_report(store / 'before.json', baseline_scan)
+    generate_inventory(baseline)
     (store / 'active').symlink_to(baseline, target_is_directory=True)
+    write_report(store / 'checks.json', {
+        'test': [sys.executable, 'test_release.py'], 'health': [sys.executable, 'health.py'],
+    })
+    return store
+
+
+def active_sandbox(store: Path):
+    """Resolve the current release of an operator-selected sandbox."""
+    pointer = store / 'active'
+    baseline = pointer.resolve(strict=True)
+    if not pointer.is_symlink() or baseline.parent != store.resolve() / 'versions':
+        raise ValueError('Sandbox needs an active release within its versions directory')
+    return baseline
+
+
+def scan_sandbox(store):
+    baseline = active_sandbox(store)
+    report = scan(baseline / 'scan')
+    report['project'] = store.name
+    return baseline, report
+
+
+def repair_sandbox(store, baseline, baseline_scan, name=None):
+    """Build, test and promote an update for an already scanned sandbox release."""
+    with (store / '.update.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if active_sandbox(store) != baseline:
+            raise ValueError('Active release changed before preparing the update')
+        candidate_name = name or 'candidate-' + uuid4().hex[:12]
+        return _repair(store, baseline, baseline_scan, candidate_name)
+
+
+def _repair(store, baseline, baseline_scan, name):
     changes = plan_updates(baseline_scan, direct_dependencies(baseline),
                            lambda ecosystem, name: available_versions(baseline, ecosystem, name))
     if not changes:
-        raise ValueError('The sandbox fixture had no matching advisories to repair')
+        raise ValueError('The sandbox had no matching advisories to repair')
+    candidate = baseline.parent / name
     shutil.copytree(baseline, candidate, ignore=shutil.ignore_patterns('node_modules', 'scan'))
     apply_updates(candidate, changes)
     generate_inventory(candidate)
@@ -178,13 +213,18 @@ def repair_demo(output: Path):
         package = item['ecosystem'], item['package']
         if (*package, item['to']) not in versions or (*package, item['from']) in versions:
             raise ValueError(f'The resolved inventory did not confirm the update for {package[1]}')
-    checks = store / 'checks.json'
-    write_report(checks, {
-        'test': [sys.executable, 'test_release.py'], 'health': [sys.executable, 'health.py'],
-    })
-    result = promote(store, 'candidate', checks, inventory_subdir='scan', update_evidence={
+    return promote(store, name, store / 'checks.json', inventory_subdir='scan', expected_active=baseline,
+                   update_evidence={
         'scope': 'Automatic sandbox updates',
         'changes': changes,
     })
+
+
+def repair_demo(output: Path):
+    """Create a sandbox and update it from advisory data."""
+    store = prepare_sandbox(output)
+    baseline, report = scan_sandbox(store)
+    write_report(store / 'before.json', report)
+    result = repair_sandbox(store, baseline, report, 'candidate')
     write_report(output / 'latest-release.json', result)
     return store, result
