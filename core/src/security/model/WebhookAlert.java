@@ -29,7 +29,11 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
             throw new IllegalArgumentException("Webhook package and advisory IDs are required");
     }
 
-    /** @return immutable identifiers. Postcondition: alert is unchanged. */
+    /**
+     * Returns the GHSA and CVE identifiers named by the delivery.
+     * @return immutable identifiers
+     * Postcondition: the alert is unchanged.
+     */
     @Override public List<String> advisoryIds() { return List.copyOf(advisoryIds); }
 
     /**

@@ -22,9 +22,17 @@ public interface RemediationTool {
 
     /** A release session confined to the project worker that opened it. */
     interface ReleaseTransaction extends AutoCloseable {
-        /** @return staged release name. Postcondition: transaction is unchanged. */
+        /**
+         * Names the staged candidate release.
+         * @return staged release name
+         * Postcondition: the transaction is unchanged.
+         */
         String candidateName();
-        /** @return staged inventory directory. Postcondition: transaction is unchanged. */
+        /**
+         * Locates the staged inventory so that it can be rescanned.
+         * @return staged inventory directory
+         * Postcondition: the transaction is unchanged.
+         */
         Path inventoryPath();
 
         /**

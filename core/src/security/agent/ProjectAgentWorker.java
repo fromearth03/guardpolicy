@@ -31,6 +31,17 @@ final class ProjectAgentWorker {
         private ScanEvent.Source source() { return request == null ? observation.source() : request.source(); }
     }
 
+    /**
+     * Creates the worker for one project with an empty queue.
+     * @param project absolute normalized project path
+     * @param registry advisory registry shared by all workers
+     * @param log decision log shared by all workers
+     * @param policy compiled policy and diagnostics
+     * @param scanner advisory source
+     * @param updater sandbox tool, or null
+     * @param exposed whether the project is externally exposed
+     * Postcondition: the worker is open and has no queued work.
+     */
     ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Engine.ParseResult policy,
                        AdvisorySource scanner, RemediationTool updater, boolean exposed) {
         this.project = project;
@@ -43,6 +54,14 @@ final class ProjectAgentWorker {
         state = new ProjectSecurityState(project);
     }
 
+    /**
+     * Offers one unit of work to the project queue. Exactly one of the arguments is null.
+     * @param request scan to run, or null
+     * @param observation completed scan to evaluate, or null
+     * @return future completed after the decision is logged
+     * @throws RejectedExecutionException if the worker is closed or the queue holds 256 items
+     * Postcondition: the work is visible to the consumer thread.
+     */
     synchronized CompletableFuture<Decision> enqueue(ScanRequest request, ScanEvent observation) {
         var result = new CompletableFuture<Decision>();
         if (!open || !queue.offer(new Work(request, observation, result)))
@@ -50,10 +69,23 @@ final class ProjectAgentWorker {
         return result.copy();
     }
 
+    /**
+     * Stops accepting work. The consumer drains the queue and then exits.
+     * Postcondition: later calls to enqueue are rejected.
+     */
     synchronized void stop() { open = false; }
     private synchronized boolean hasWork() { return open || !queue.isEmpty(); }
+    /**
+     * Exposes the thread-safe health state.
+     * @return the project's security state
+     * Postcondition: the worker is unchanged.
+     */
     ProjectSecurityState state() { return state; }
 
+    /**
+     * Consumer loop: polls the queue every 200 ms, processes one item at a time and exits when closed and empty.
+     * Precondition: called by exactly one thread. Postcondition: queued items left at exit complete exceptionally.
+     */
     void run() {
         try {
             while (hasWork()) {

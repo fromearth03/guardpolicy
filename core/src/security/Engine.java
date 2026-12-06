@@ -32,6 +32,7 @@ public final class Engine {
      */
     public record Event(Map<String, Object> values) {
         /**
+         * Validates and copies a complete telemetry observation.
          * @param values complete typed telemetry
          * @throws NullPointerException if values, its keys or values are null
          * @throws IllegalArgumentException if the telemetry is invalid
@@ -55,7 +56,11 @@ public final class Engine {
                 && (double)v.get("cvss") >= 0 && (double)v.get("cvss") <= 10
                 && (double)v.get("epss") >= 0 && (double)v.get("epss") <= 1;
         }
-        /** @return immutable observation map. Postcondition: callers cannot alter event state. */
+        /**
+         * Returns the telemetry values.
+         * @return immutable observation map
+         * Postcondition: callers cannot alter event state.
+         */
         @Override public Map<String, Object> values() { assert valid(values); return Map.copyOf(values); }
     }
 
@@ -105,8 +110,24 @@ public final class Engine {
     }
 
     /** Immutable DSL action identifiers shared by the CLI and agent command dispatch. */
-    public enum Action { block_deployment, alert, urgent_review, isolate, stage_patch,
-        manual_review, deploy_patch, rollback }
+    public enum Action {
+        /** Prevent deployment of the affected release. */
+        block_deployment,
+        /** Publish an alert in the decision log. */
+        alert,
+        /** Request urgent human review. */
+        urgent_review,
+        /** Request isolation of the affected project. */
+        isolate,
+        /** Stage a patched candidate release in the sandbox. */
+        stage_patch,
+        /** Request manual review when no fix exists. */
+        manual_review,
+        /** Promote a verified candidate release. */
+        deploy_patch,
+        /** Restore the prior release after a failed activation. */
+        rollback
+    }
 
     /** Immutable evaluation outcome. Thread safety argument: every list is an immutable snapshot.
      * @param matchedRules matching rule names in source order
@@ -115,6 +136,7 @@ public final class Engine {
      */
     public record Result(List<String> matchedRules, List<Action> actions, List<String> suppressed) {
         /**
+         * Takes immutable copies of the evaluation outcome.
          * @param matchedRules matching names in source order
          * @param actions deduplicated permitted actions
          * @param suppressed suppression reasons
@@ -127,11 +149,23 @@ public final class Engine {
             suppressed = List.copyOf(suppressed);
         }
 
-        /** @return immutable matched rules. Postcondition: result is unchanged. */
+        /**
+         * Returns the names of the matched rules.
+         * @return immutable matched rules in source order
+         * Postcondition: the result is unchanged.
+         */
         @Override public List<String> matchedRules() { return List.copyOf(matchedRules); }
-        /** @return immutable permitted actions. Postcondition: result is unchanged. */
+        /**
+         * Returns the actions that survived conflict resolution.
+         * @return immutable permitted actions
+         * Postcondition: the result is unchanged.
+         */
         @Override public List<Action> actions() { return List.copyOf(actions); }
-        /** @return immutable suppression reasons. Postcondition: result is unchanged. */
+        /**
+         * Returns the reasons actions were removed.
+         * @return immutable suppression reasons
+         * Postcondition: the result is unchanged.
+         */
         @Override public List<String> suppressed() { return List.copyOf(suppressed); }
     }
 
@@ -148,7 +182,11 @@ public final class Engine {
             return rules.stream().allMatch(r -> !r.name().isBlank()
                 && names.add(r.name()) && r.condition() != null && !r.actions().isEmpty());
         }
-        /** @return number of rules. Precondition: none. Postcondition: policy is unchanged. */
+        /**
+         * Counts the compiled rules.
+         * @return number of rules
+         * Precondition: none. Postcondition: the policy is unchanged.
+         */
         public int size() { assert checkRep(); int n = rules.size(); assert checkRep(); return n; }
 
         /** Evaluates every rule and applies deny-overrides conflict resolution.
@@ -212,6 +250,7 @@ public final class Engine {
      */
     public record ParseResult(Policy policy, List<String> errors) {
         /**
+         * Pairs a compiled policy with the diagnostics for discarded input.
          * @param policy immutable parsed policy
          * @param errors nonnull diagnostics in source order
          * @throws NullPointerException if policy, errors or a diagnostic is null
@@ -219,7 +258,11 @@ public final class Engine {
          */
         public ParseResult { Objects.requireNonNull(policy); errors = List.copyOf(errors); }
 
-        /** @return an immutable copy of the diagnostics. Postcondition: state is unchanged. */
+        /**
+         * Returns the diagnostics in source order.
+         * @return an immutable copy of the diagnostics
+         * Postcondition: the result is unchanged.
+         */
         @Override public List<String> errors() { return List.copyOf(errors); }
     }
 

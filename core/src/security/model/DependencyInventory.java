@@ -42,6 +42,7 @@ public final class DependencyInventory {
     }
 
     /**
+     * Tests whether an exact package version was resolved.
      * @param dependency nonnull exact package version
      * @return whether that exact version was resolved
      * @throws NullPointerException if dependency is null
@@ -54,7 +55,11 @@ public final class DependencyInventory {
         return found;
     }
 
-    /** @return a deeply immutable package-to-versions view. Postcondition: inventory is unchanged. */
+    /**
+     * Returns the resolved versions grouped by package.
+     * @return a deeply immutable package-to-versions view
+     * Postcondition: the inventory is unchanged.
+     */
     public Map<Dependency.PackageKey, Set<String>> versions() {
         assert checkRep();
         var copy = Map.copyOf(versions);
@@ -62,7 +67,11 @@ public final class DependencyInventory {
         return copy;
     }
 
-    /** @return an immutable set of scanned input paths. Postcondition: inventory is unchanged. */
+    /**
+     * Returns the manifests that were examined.
+     * @return an immutable set of scanned input paths
+     * Postcondition: the inventory is unchanged.
+     */
     public Set<String> manifests() {
         assert checkRep();
         var copy = Set.copyOf(manifests);

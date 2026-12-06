@@ -17,12 +17,24 @@ final class DecisionLog {
     private final Path path;
     private final List<Decision> decisions = new ArrayList<>();
 
+    /**
+     * Creates the log file containing an empty JSON array.
+     * @param path new log location; its parent directories are created
+     * @throws IOException if the file already exists or cannot be written
+     * Postcondition: the file holds "[]".
+     */
     DecisionLog(Path path) throws IOException {
         this.path = path.toAbsolutePath().normalize();
         Files.createDirectories(this.path.getParent());
         Files.writeString(this.path, "[]\n", StandardOpenOption.CREATE_NEW);
     }
 
+    /**
+     * Publishes a decision by writing the full array to a temporary file and moving it over the log.
+     * @param decision nonnull decision
+     * @throws IOException if the write or the atomic move fails, in which case the decision is not counted
+     * Postcondition: the file and the in-memory list both contain the decision.
+     */
     synchronized void append(Decision decision) throws IOException {
         Path temporary = Files.createTempFile(path.getParent(), ".agent-events-", ".json");
         try {
@@ -41,5 +53,10 @@ final class DecisionLog {
         }
     }
 
+    /**
+     * Counts published decisions.
+     * @return number of decisions in the log
+     * Postcondition: the log is unchanged.
+     */
     synchronized int size() { return decisions.size(); }
 }

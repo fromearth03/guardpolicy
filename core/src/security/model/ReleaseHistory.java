@@ -91,7 +91,11 @@ public final class ReleaseHistory {
         } finally { assert checkRep(); }
     }
 
-    /** @return active release name. Postcondition: history is unchanged. */
+    /**
+     * Returns the release that is currently active.
+     * @return active release name
+     * Postcondition: the history is unchanged.
+     */
     public synchronized String active() {
         assert checkRep();
         String name = active;
@@ -99,7 +103,11 @@ public final class ReleaseHistory {
         return name;
     }
 
-    /** @return immutable staging order. Postcondition: history is unchanged. */
+    /**
+     * Returns all known releases in staging order.
+     * @return immutable staging order
+     * Postcondition: the history is unchanged.
+     */
     public synchronized List<String> releases() {
         assert checkRep();
         var copy = List.copyOf(releases);

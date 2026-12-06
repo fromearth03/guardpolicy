@@ -68,6 +68,16 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         return openRelease(project, candidate, baseline.activeRelease());
     }
 
+    /**
+     * Starts the Python release-session process and reads its first acknowledgement.
+     * @param project sandbox path
+     * @param candidate staged release name
+     * @param baseline active release name
+     * @return open session; the caller must close it
+     * @throws IOException if the process fails to start or answer
+     * @throws InterruptedException on cancellation
+     * Postcondition: on failure the process has been closed.
+     */
     ReleaseTransaction openRelease(Path project, String candidate, String baseline)
             throws IOException, InterruptedException {
         Process process = builder(List.of("release-session", project.toString(), candidate, baseline)).start();

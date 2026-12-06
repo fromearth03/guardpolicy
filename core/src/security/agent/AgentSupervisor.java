@@ -128,10 +128,18 @@ public final class AgentSupervisor implements AutoCloseable {
      */
     public ProjectSecurityState.Health health(Path project) { return configuredWorker(project).state().health(); }
 
-    /** @return immutable shared advisory snapshot. Postcondition: registry is unchanged. */
+    /**
+     * Returns the advisory evidence shared by all workers.
+     * @return immutable shared advisory snapshot
+     * Postcondition: the registry is unchanged.
+     */
     public Map<String, Advisory> advisories() { return registry.snapshot(); }
 
-    /** @return count of decisions published in this run. Postcondition: log is unchanged. */
+    /**
+     * Counts the decisions written to the log in this run.
+     * @return count of decisions published in this run
+     * Postcondition: the log is unchanged.
+     */
     public int completed() { return log.size(); }
 
     private ProjectAgentWorker worker(Path project) {

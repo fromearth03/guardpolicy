@@ -18,6 +18,7 @@ sealed interface AgentCommand {
     void execute(CommandContext context) throws IOException, InterruptedException;
 
     /**
+     * Maps a DSL action to its executable command.
      * @param action nonnull whitelisted action
      * @return executable form of the DSL action
      * @throws NullPointerException if action is null

@@ -23,7 +23,12 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
                         DependencyInventory inventory, DependencyGraph graph, boolean complete,
                         List<String> diagnostics, String activeRelease, WebhookAlert alert) {
     /** Input that triggered a project scan. */
-    public enum Source { SCHEDULE, WEBHOOK }
+    public enum Source {
+        /** The periodic timer or a one-shot request. */
+        SCHEDULE,
+        /** A signature-verified Dependabot alert. */
+        WEBHOOK
+    }
 
     /**
      * Takes a snapshot of a completed scan.
@@ -60,8 +65,16 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
         }
     }
 
-    /** @return immutable list of scan findings. Postcondition: event is unchanged. */
+    /**
+     * Returns the findings of this scan.
+     * @return immutable list of scan findings
+     * Postcondition: the event is unchanged.
+     */
     @Override public List<Finding> findings() { return List.copyOf(findings); }
-    /** @return immutable list of scan diagnostics. Postcondition: event is unchanged. */
+    /**
+     * Returns the scanner and enrichment messages.
+     * @return immutable list of scan diagnostics
+     * Postcondition: the event is unchanged.
+     */
     @Override public List<String> diagnostics() { return List.copyOf(diagnostics); }
 }

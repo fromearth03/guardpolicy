@@ -61,7 +61,11 @@ public final class WebhookServer implements AutoCloseable {
         server.start();
     }
 
-    /** @return bound TCP port. Postcondition: server state is unchanged. */
+    /**
+     * Returns the port the loopback listener is bound to.
+     * @return bound TCP port
+     * Postcondition: the server state is unchanged.
+     */
     public int port() { return server.getAddress().getPort(); }
 
     private void receive(HttpExchange exchange) throws IOException {
@@ -80,6 +84,16 @@ public final class WebhookServer implements AutoCloseable {
         }
     }
 
+    /**
+     * Validates one delivery and queues a scan for the mapped project.
+     * @param body raw request body
+     * @param signature X-Hub-Signature-256 header, or null
+     * @param event X-GitHub-Event header, or null
+     * @param delivery X-GitHub-Delivery header, or null
+     * @return HTTP status: 202 queued, 204 ignored or duplicate, 400 malformed, 403 bad signature or unknown repository,
+     *         413 bad size, 503 queue full or closed
+     * Postcondition: at most one scan is queued per distinct delivery ID and body digest.
+     */
     int accept(byte[] body, String signature, String event, String delivery) {
         if (body.length == 0 || body.length > MAX_BODY) return 413;
         String digest = sign(body);

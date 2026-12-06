@@ -38,13 +38,29 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
         paths = List.copyOf(paths);
     }
 
-    /** @return immutable matched rules. Postcondition: decision is unchanged. */
+    /**
+     * Returns the names of the rules that matched.
+     * @return immutable matched rules
+     * Postcondition: the decision is unchanged.
+     */
     @Override public List<String> matchedRules() { return List.copyOf(matchedRules); }
-    /** @return immutable actions. Postcondition: decision is unchanged. */
+    /**
+     * Returns the executed actions.
+     * @return immutable actions in execution order
+     * Postcondition: the decision is unchanged.
+     */
     @Override public List<String> actions() { return List.copyOf(actions); }
-    /** @return immutable suppressions. Postcondition: decision is unchanged. */
+    /**
+     * Returns skipped actions and diagnostics.
+     * @return immutable suppressions
+     * Postcondition: the decision is unchanged.
+     */
     @Override public List<String> suppressed() { return List.copyOf(suppressed); }
-    /** @return immutable finding paths. Postcondition: decision is unchanged. */
+    /**
+     * Returns the dependency path evidence.
+     * @return immutable finding paths
+     * Postcondition: the decision is unchanged.
+     */
     @Override public List<FindingPath> paths() { return List.copyOf(paths); }
 
     /**
@@ -64,7 +80,11 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
          * Postcondition: input edits cannot change captured evidence.
          */
         public FindingPath { path = List.copyOf(path); }
-        /** @return immutable chain. Postcondition: path is unchanged. */
+        /**
+         * Returns the dependency chain.
+         * @return immutable chain, empty if unavailable
+         * Postcondition: the path is unchanged.
+         */
         @Override public List<Dependency> path() { return List.copyOf(path); }
     }
 }

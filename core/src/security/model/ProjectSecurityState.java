@@ -15,7 +15,16 @@ public final class ProjectSecurityState {
     private ScanEvent latest;
 
     /** Security health of the latest known inventory. */
-    public enum Health { UNKNOWN, INCOMPLETE, FINDINGS, CLEAN }
+    public enum Health {
+        /** No scan has been recorded. */
+        UNKNOWN,
+        /** The latest scan did not cover the whole inventory or advisory lookup. */
+        INCOMPLETE,
+        /** The latest complete scan has at least one finding. */
+        FINDINGS,
+        /** The latest complete scan has no findings. */
+        CLEAN
+    }
 
     /**
      * Initializes a project with unknown health.
@@ -54,7 +63,11 @@ public final class ProjectSecurityState {
         } finally { assert checkRep(); }
     }
 
-    /** @return latest immutable observation if present. Postcondition: project is unchanged. */
+    /**
+     * Returns the most recent accepted scan.
+     * @return latest immutable observation if present
+     * Postcondition: the project is unchanged.
+     */
     public synchronized Optional<ScanEvent> latest() {
         assert checkRep();
         var snapshot = Optional.ofNullable(latest);
@@ -62,7 +75,12 @@ public final class ProjectSecurityState {
         return snapshot;
     }
 
-    /** @return current security health. Postcondition: project is unchanged. */
+    /**
+     * Derives health from the latest scan: UNKNOWN without a scan, INCOMPLETE for an incomplete scan,
+     * FINDINGS for a complete scan with findings, otherwise CLEAN.
+     * @return current security health
+     * Postcondition: the project is unchanged.
+     */
     public synchronized Health health() {
         assert checkRep();
         Health result = latest == null ? Health.UNKNOWN : !latest.complete() ? Health.INCOMPLETE

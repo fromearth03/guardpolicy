@@ -37,9 +37,17 @@ public record Advisory(String id, String cve, List<String> aliases, Double cvss,
         fixedVersions = List.copyOf(fixedVersions);
     }
 
-    /** @return immutable copy of alternate identifiers. Postcondition: state is unchanged. */
+    /**
+     * Returns the alternate advisory identifiers.
+     * @return immutable copy of alternate identifiers
+     * Postcondition: the advisory is unchanged.
+     */
     @Override public List<String> aliases() { return List.copyOf(aliases); }
-    /** @return immutable copy of fix versions. Postcondition: state is unchanged. */
+    /**
+     * Returns the fix versions reported by the feed.
+     * @return immutable copy of fix versions
+     * Postcondition: the advisory is unchanged.
+     */
     @Override public List<String> fixedVersions() { return List.copyOf(fixedVersions); }
 
     private static boolean validId(String id) {

@@ -19,6 +19,7 @@ final class CommandContext {
     private final Set<String> matched = new LinkedHashSet<>();
     private final List<String> suppressed = new ArrayList<>();
     private final List<Decision.FindingPath> paths = new ArrayList<>();
+    /** Names of the actions executed so far, in execution order. Written only by commands run on the owning worker. */
     final Set<String> actions = new LinkedHashSet<>();
     private String status;
     private String active;
@@ -26,6 +27,15 @@ final class CommandContext {
     private ReleaseHistory history;
     private ScanEvent verifiedCandidate;
 
+    /**
+     * Starts the command state for one observation.
+     * @param event nonnull completed scan
+     * @param policy compiled policy and its diagnostics
+     * @param scanner source used to rescan a staged candidate
+     * @param updater sandbox tool, or null for scan-only reporting
+     * @param exposed whether the project is externally exposed
+     * Postcondition: the status is incomplete, clean or findings and policy diagnostics are recorded as suppressions.
+     */
     CommandContext(ScanEvent event, Engine.ParseResult policy, AdvisorySource scanner,
                    RemediationTool updater, boolean exposed) {
         this.event = event;
@@ -39,6 +49,15 @@ final class CommandContext {
         policy.errors().forEach(error -> suppressed.add("policy: " + error));
     }
 
+    /**
+     * Evaluates every finding against the policy and executes the planned commands.
+     * Non-staging actions run first and the staging transaction, if any, runs last.
+     * @param current whether the scan became the project's latest observation
+     * @return the decision to publish
+     * @throws InterruptedException on cancellation
+     * Precondition: called at most once, by the worker that owns the project.
+     * Postcondition: a stale scan yields status "stale" and no commands; an I/O or runtime failure yields "failed".
+     */
     Decision execute(boolean current) throws InterruptedException {
         if (!current) {
             status = "stale";
@@ -73,6 +92,14 @@ final class CommandContext {
             List.copyOf(matched), List.copyOf(actions), suppressed, paths, active);
     }
 
+    /**
+     * Stages a candidate, verifies it and promotes or blocks it.
+     * @throws IOException if a release operation fails
+     * @throws InterruptedException on cancellation
+     * Precondition: every affected package was approved by stage_patch, the sandbox is opted in, the scan is
+     * complete and the policy has no diagnostics; otherwise the method records a suppression and returns.
+     * Postcondition: the release transaction is closed, which restores the baseline if activation was left open.
+     */
     void stage() throws IOException, InterruptedException {
         if (updater == null || event.activeRelease() == null || !policy.errors().isEmpty()
                 || !event.complete() || !approved.containsAll(affected)) {
@@ -112,6 +139,11 @@ final class CommandContext {
         }
     }
 
+    /**
+     * Returns the verified candidate scan after a successful promotion.
+     * @return the candidate observation tagged with the new active release, or empty if nothing was promoted
+     * Postcondition: this context is unchanged.
+     */
     Optional<ScanEvent> promotedScan() {
         if (!status.equals("promoted")) return Optional.empty();
         return Optional.of(new ScanEvent(event.source(), event.project(), verifiedCandidate.findings(),
@@ -119,6 +151,13 @@ final class CommandContext {
             verifiedCandidate.complete(), verifiedCandidate.diagnostics(), active, event.alert()));
     }
 
+    /**
+     * Activates the staged candidate, then commits it if the health check passes or rolls back otherwise.
+     * @throws IOException if activation, commit or rollback cannot be confirmed
+     * @throws InterruptedException on cancellation
+     * Precondition: a release transaction is open and the candidate passed verification.
+     * Postcondition: status is "promoted" with the candidate active, or "rolled_back" with the baseline active.
+     */
     void promote() throws IOException, InterruptedException {
         // Until an acknowledgement arrives, the pointer may have changed or been restored by the tool.
         active = null;
@@ -141,6 +180,13 @@ final class CommandContext {
         }
     }
 
+    /**
+     * Reactivates the baseline release.
+     * @throws IOException if the tool cannot confirm the restoration
+     * @throws InterruptedException on cancellation
+     * Precondition: a release transaction is open with a tentatively activated candidate.
+     * Postcondition: status is "rolled_back" and the baseline is the active release.
+     */
     void rollback() throws IOException, InterruptedException {
         release.rollback();
         history.rollback();
@@ -175,6 +221,13 @@ final class CommandContext {
         return evaluation;
     }
 
+    /**
+     * Checks that a scanner answered the request it was given.
+     * @param request nonnull request
+     * @param event nonnull scan result
+     * @throws IOException if project, source or alert differ
+     * Postcondition: neither argument is changed.
+     */
     static void requireMatchingScan(ScanRequest request, ScanEvent event) throws IOException {
         if (!request.project().equals(event.project()) || request.source() != event.source()
                 || !Objects.equals(request.alert(), event.alert()))

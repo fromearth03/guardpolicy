@@ -38,7 +38,11 @@ public final class AdvisoryRegistry {
         }
     }
 
-    /** @return immutable point-in-time snapshot keyed by ID. Postcondition: registry is unchanged. */
+    /**
+     * Copies the registry under the read lock.
+     * @return immutable point-in-time snapshot keyed by advisory ID
+     * Postcondition: the registry is unchanged.
+     */
     public Map<String, Advisory> snapshot() {
         lock.readLock().lock();
         try {
