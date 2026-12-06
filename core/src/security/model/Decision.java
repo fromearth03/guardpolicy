@@ -1,0 +1,70 @@
+package security.model;
+
+import java.util.List;
+
+/**
+ * One JSON-ready decision log entry. Thread safety argument: the record and nested evidence are immutable.
+ * @param project watched project path
+ * @param source triggering source
+ * @param timestamp ISO-8601 decision time
+ * @param status scan or deployment outcome
+ * @param matchedRules matched rule names in evaluation order
+ * @param actions executed commands in execution order
+ * @param suppressed skipped actions and diagnostics
+ * @param paths dependency path evidence for findings, empty paths indicate no known chain
+ * @param activeRelease last confirmed active release, or null
+ */
+public record Decision(String project, ScanEvent.Source source, String timestamp, String status,
+                       List<String> matchedRules, List<String> actions, List<String> suppressed,
+                       List<FindingPath> paths, String activeRelease) {
+    /**
+     * Takes immutable copies of decision evidence.
+     * @param project watched project path
+     * @param source triggering source
+     * @param timestamp decision time
+     * @param status outcome
+     * @param matchedRules matching rules
+     * @param actions executed actions
+     * @param suppressed skipped actions and diagnostics
+     * @param paths finding and path pairs
+     * @param activeRelease confirmed active release, or null
+     * @throws NullPointerException if any list or its element is null
+     * Postcondition: later input edits cannot change the decision.
+     */
+    public Decision {
+        matchedRules = List.copyOf(matchedRules);
+        actions = List.copyOf(actions);
+        suppressed = List.copyOf(suppressed);
+        paths = List.copyOf(paths);
+    }
+
+    /** @return immutable matched rules. Postcondition: decision is unchanged. */
+    @Override public List<String> matchedRules() { return List.copyOf(matchedRules); }
+    /** @return immutable actions. Postcondition: decision is unchanged. */
+    @Override public List<String> actions() { return List.copyOf(actions); }
+    /** @return immutable suppressions. Postcondition: decision is unchanged. */
+    @Override public List<String> suppressed() { return List.copyOf(suppressed); }
+    /** @return immutable finding paths. Postcondition: decision is unchanged. */
+    @Override public List<FindingPath> paths() { return List.copyOf(paths); }
+
+    /**
+     * Evidence for one dependency and advisory pair. Thread safety argument: the path is
+     * an immutable copy and each element is immutable.
+     * @param dependency affected package
+     * @param advisoryId identifier
+     * @param path resolved dependencies along the chain
+     */
+    public record FindingPath(Dependency dependency, String advisoryId, List<Dependency> path) {
+        /**
+         * Captures a path snapshot.
+         * @param dependency affected package
+         * @param advisoryId advisory identifier
+         * @param path nonnull chain, empty if unavailable
+         * @throws NullPointerException if the path or one of its elements is null
+         * Postcondition: input edits cannot change captured evidence.
+         */
+        public FindingPath { path = List.copyOf(path); }
+        /** @return immutable chain. Postcondition: path is unchanged. */
+        @Override public List<Dependency> path() { return List.copyOf(path); }
+    }
+}

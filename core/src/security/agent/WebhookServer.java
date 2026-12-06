@@ -1,0 +1,147 @@
+package security.agent;
+
+import com.google.gson.*;
+import com.sun.net.httpserver.*;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.security.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.regex.Pattern;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import security.model.WebhookAlert;
+
+/**
+ * Loopback Dependabot webhook transport. Thread safety argument: configuration is immutable,
+ * a new Mac is used per request, and delivery deduplication and enqueue are synchronized.
+ */
+public final class WebhookServer implements AutoCloseable {
+    private static final int MAX_BODY = 1024 * 1024;
+    private static final int DEDUP_LIMIT = 4096;
+    private static final Pattern DELIVERY = Pattern.compile("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}");
+    private static final Pattern ADVISORY = Pattern.compile("CVE-[0-9]{4}-[0-9]{4,}|GHSA-[a-z0-9]{4}(?:-[a-z0-9]{4}){2}");
+    private static final Map<String, String> ECOSYSTEMS = Map.ofEntries(
+        Map.entry("npm", "npm"), Map.entry("pip", "PyPI"), Map.entry("go", "Go"), Map.entry("gomod", "Go"),
+        Map.entry("rust", "crates.io"), Map.entry("cargo", "crates.io"), Map.entry("maven", "Maven"),
+        Map.entry("nuget", "NuGet"), Map.entry("composer", "Packagist"), Map.entry("rubygems", "RubyGems"),
+        Map.entry("bundler", "RubyGems"));
+
+    private final HttpServer server;
+    private final ExecutorService threads = Executors.newFixedThreadPool(2);
+    private final byte[] secret;
+    private final Map<String, Path> repositories;
+    private final AgentSupervisor supervisor;
+    private final LinkedHashMap<String, String> deliveries = new LinkedHashMap<>();
+    private final Set<String> digests = new HashSet<>();
+
+    /**
+     * Binds a loopback listener for repository-scoped Dependabot events.
+     * @param port valid TCP port, or zero for a transient port
+     * @param secret shared secret of at least 32 bytes
+     * @param repositories lowercase repository names mapped to watched paths
+     * @param supervisor running agent supervisor
+     * @throws IOException if the socket cannot be bound
+     * @throws IllegalArgumentException if the secret is too short or no repositories are configured
+     * @throws NullPointerException if a required argument is null
+     * Postcondition: signature-verified deliveries may enqueue scans.
+     */
+    public WebhookServer(int port, byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor)
+            throws IOException {
+        if (secret.length < 32 || repositories.isEmpty())
+            throw new IllegalArgumentException("Webhooks require at least a 32-byte secret and a repository mapping");
+        this.secret = secret.clone();
+        this.repositories = Map.copyOf(repositories);
+        this.supervisor = Objects.requireNonNull(supervisor);
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 16);
+        server.createContext("/webhook/github", this::receive);
+        server.setExecutor(threads);
+        server.start();
+    }
+
+    /** @return bound TCP port. Postcondition: server state is unchanged. */
+    public int port() { return server.getAddress().getPort(); }
+
+    private void receive(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            int status = 404;
+            if (exchange.getRequestURI().getPath().equals("/webhook/github")) {
+                status = 405;
+                if (exchange.getRequestMethod().equals("POST")) {
+                    byte[] body = exchange.getRequestBody().readNBytes(MAX_BODY + 1);
+                    Headers headers = exchange.getRequestHeaders();
+                    status = accept(body, headers.getFirst("X-Hub-Signature-256"),
+                        headers.getFirst("X-GitHub-Event"), headers.getFirst("X-GitHub-Delivery"));
+                }
+            }
+            exchange.sendResponseHeaders(status, -1);
+        }
+    }
+
+    int accept(byte[] body, String signature, String event, String delivery) {
+        if (body.length == 0 || body.length > MAX_BODY) return 413;
+        String digest = sign(body);
+        if (signature == null || !MessageDigest.isEqual(("sha256=" + digest).getBytes(StandardCharsets.US_ASCII),
+                signature.getBytes(StandardCharsets.US_ASCII))) return 403;
+        if (!"dependabot_alert".equals(event)) return 204;
+        if (delivery == null || !DELIVERY.matcher(delivery).matches()) return 400;
+        try {
+            var payload = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
+            String repository = string(payload.getAsJsonObject("repository"), "full_name").toLowerCase(Locale.ROOT);
+            Path project = repositories.get(repository);
+            if (project == null) return 403;
+            String action = string(payload, "action");
+            if (!List.of("created", "reopened", "auto_reopened").contains(action)) return 204;
+            var alert = payload.getAsJsonObject("alert");
+            var packageData = alert.getAsJsonObject("dependency").getAsJsonObject("package");
+            String name = string(packageData, "name");
+            if (name.length() > 200 || name.codePoints().anyMatch(Character::isISOControl)) return 400;
+            String ecosystem = ECOSYSTEMS.getOrDefault(string(packageData, "ecosystem").toLowerCase(Locale.ROOT), "");
+            var advisory = alert.getAsJsonObject("security_advisory");
+            List<String> identifiers = new ArrayList<>();
+            for (String key : List.of("ghsa_id", "cve_id")) {
+                JsonElement value = advisory.get(key);
+                if (value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                        && ADVISORY.matcher(value.getAsString()).matches()) identifiers.add(value.getAsString());
+            }
+            return dispatch(delivery.toLowerCase(Locale.ROOT), digest, project, new WebhookAlert(ecosystem, name, identifiers));
+        } catch (RejectedExecutionException error) {
+            return 503;
+        } catch (JsonParseException | IllegalArgumentException | IllegalStateException | NullPointerException error) {
+            return 400;
+        }
+    }
+
+    private synchronized int dispatch(String delivery, String digest, Path project, WebhookAlert alert) {
+        if (deliveries.containsKey(delivery) || digests.contains(digest)) return 204;
+        supervisor.webhook(project, alert);
+        deliveries.put(delivery, digest);
+        digests.add(digest);
+        if (deliveries.size() > DEDUP_LIMIT) digests.remove(deliveries.pollFirstEntry().getValue());
+        return 202;
+    }
+
+    private static String string(JsonObject object, String field) {
+        var value = object.getAsJsonPrimitive(field);
+        if (!value.isString()) throw new IllegalArgumentException("Expected webhook string: " + field);
+        return value.getAsString();
+    }
+
+    private String sign(byte[] body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+            return HexFormat.of().formatHex(mac.doFinal(body));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("HmacSHA256 unavailable", error);
+        }
+    }
+
+    /** Stops accepting HTTP requests. Postcondition: the bound listener is closed. */
+    @Override public void close() {
+        server.stop(0);
+        threads.shutdownNow();
+    }
+}

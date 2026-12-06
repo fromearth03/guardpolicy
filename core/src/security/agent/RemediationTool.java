@@ -1,0 +1,88 @@
+package security.agent;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Set;
+import security.model.Dependency;
+import security.model.ScanEvent;
+
+/** Sandbox operations. Implementations shared by workers must support independent projects concurrently. */
+public interface RemediationTool {
+    /**
+     * Stages a candidate and starts an exclusive transaction on the release store.
+     * @param baseline complete authorized baseline scan of a configured sandbox
+     * @param approvedPackages exact affected dependencies authorized for staging
+     * @return open transaction; caller must close it
+     * @throws IOException if staging or locking fails
+     * @throws InterruptedException if cancelled before the transaction is returned
+     * Postcondition: the baseline remains active and the candidate can be checked.
+     */
+    ReleaseTransaction stage(ScanEvent baseline, Set<Dependency> approvedPackages)
+        throws IOException, InterruptedException;
+
+    /** A release session confined to the project worker that opened it. */
+    interface ReleaseTransaction extends AutoCloseable {
+        /** @return staged release name. Postcondition: transaction is unchanged. */
+        String candidateName();
+        /** @return staged inventory directory. Postcondition: transaction is unchanged. */
+        Path inventoryPath();
+
+        /**
+         * Runs operator-owned tests on the staged candidate.
+         * @return true if tests passed
+         * @throws IOException if execution fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: the active pointer is unchanged.
+         */
+        boolean test() throws IOException, InterruptedException;
+
+        /**
+         * Runs the preflight health check after successful tests.
+         * @return true if the candidate passed the check
+         * @throws IOException if the operation fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: the active pointer is unchanged.
+         */
+        boolean preflight() throws IOException, InterruptedException;
+
+        /**
+         * Switches the active pointer after verification and policy approval.
+         * @throws IOException if the switch cannot be confirmed
+         * @throws InterruptedException on cancellation
+         * Postcondition: the candidate is tentatively active.
+         */
+        void activate() throws IOException, InterruptedException;
+
+        /**
+         * Checks post-activation health.
+         * @return true if the tentatively active candidate is healthy
+         * @throws IOException if the operation fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: release selection is unchanged.
+         */
+        boolean health() throws IOException, InterruptedException;
+
+        /**
+         * Finalizes a healthy tentative activation.
+         * @throws IOException if the operation cannot be confirmed
+         * @throws InterruptedException on cancellation
+         * Postcondition: the candidate remains active.
+         */
+        void commit() throws IOException, InterruptedException;
+
+        /**
+         * Reactivates the previous release during a tentative activation.
+         * @throws IOException if the operation fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: the baseline is active.
+         */
+        void rollback() throws IOException, InterruptedException;
+
+        /**
+         * Releases the lock and restores the baseline if activation is outstanding.
+         * @throws IOException if process shutdown fails
+         * Postcondition: no tentative activation or held lock remains on success.
+         */
+        @Override void close() throws IOException;
+    }
+}

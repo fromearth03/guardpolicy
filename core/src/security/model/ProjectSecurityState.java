@@ -1,0 +1,73 @@
+package security.model;
+
+import java.nio.file.Path;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * AF: the latest scan provides current findings, scan time and security health for one project.
+ * RI: the project path is absolute and normalized, and any current scan belongs to that project.
+ * Safety from rep exposure: the only exposed objects are immutable scan snapshots.
+ * Thread safety argument: all accesses to the current observation synchronize on this object.
+ */
+public final class ProjectSecurityState {
+    private final Path project;
+    private ScanEvent latest;
+
+    /** Security health of the latest known inventory. */
+    public enum Health { UNKNOWN, INCOMPLETE, FINDINGS, CLEAN }
+
+    /**
+     * Initializes a project with unknown health.
+     * @param project nonnull absolute project path
+     * @throws IllegalArgumentException if project is relative
+     * @throws NullPointerException if project is null
+     * Postcondition: no scan has been observed.
+     */
+    public ProjectSecurityState(Path project) {
+        this.project = project.normalize();
+        if (!this.project.isAbsolute()) throw new IllegalArgumentException("Expected absolute project path");
+        assert checkRep();
+    }
+
+    private boolean checkRep() {
+        return project.isAbsolute() && project.equals(project.normalize())
+            && (latest == null || latest.project().equals(project));
+    }
+
+    /**
+     * Records a scan if it is at least as recent as the current observation.
+     * @param event nonnull scan for this project
+     * @return true if the snapshot became current
+     * @throws IllegalArgumentException if the scan is for a different project
+     * @throws NullPointerException if event is null
+     * Postcondition: the latest scan timestamp never moves backward.
+     */
+    public synchronized boolean record(ScanEvent event) {
+        assert checkRep();
+        try {
+            if (!project.equals(Objects.requireNonNull(event).project()))
+                throw new IllegalArgumentException("Scan project does not match worker project");
+            if (latest != null && event.timestamp().isBefore(latest.timestamp())) return false;
+            latest = event;
+            return true;
+        } finally { assert checkRep(); }
+    }
+
+    /** @return latest immutable observation if present. Postcondition: project is unchanged. */
+    public synchronized Optional<ScanEvent> latest() {
+        assert checkRep();
+        var snapshot = Optional.ofNullable(latest);
+        assert checkRep();
+        return snapshot;
+    }
+
+    /** @return current security health. Postcondition: project is unchanged. */
+    public synchronized Health health() {
+        assert checkRep();
+        Health result = latest == null ? Health.UNKNOWN : !latest.complete() ? Health.INCOMPLETE
+            : latest.findings().isEmpty() ? Health.CLEAN : Health.FINDINGS;
+        assert checkRep();
+        return result;
+    }
+}

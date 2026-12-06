@@ -1,0 +1,264 @@
+package security.agent;
+
+import com.google.gson.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import security.model.*;
+
+/**
+ * Runs the existing Python package adapters through machine-readable CLI operations.
+ * Thread safety argument: configuration is immutable, each invocation owns its process and files,
+ * and each release session belongs to one worker. Gson is safe to share across invocations.
+ */
+public final class PythonTools implements AdvisorySource, RemediationTool {
+    private static final Gson JSON = new Gson();
+    private final Path root;
+    private final Set<Path> sandboxes;
+
+    /**
+     * Configures the Python package location and watched release stores.
+     * @param root repository directory containing agent/__main__.py
+     * @param sandboxes normalized absolute opted-in sandbox paths
+     * @throws NullPointerException if an input or sandbox path is null
+     * Postcondition: modifications to the input set cannot change the configuration.
+     */
+    public PythonTools(Path root, Set<Path> sandboxes) {
+        this.root = Objects.requireNonNull(root).toAbsolutePath().normalize();
+        this.sandboxes = Set.copyOf(sandboxes);
+    }
+
+    /** {@inheritDoc} */
+    @Override public ScanEvent scan(ScanRequest request) throws IOException, InterruptedException {
+        List<String> args = new ArrayList<>(List.of("scan", request.project().toString(), "--raw-json"));
+        if (sandboxes.contains(request.project())) args.add("--sandbox");
+        try {
+            JsonObject data = invoke(null, 300, args);
+            return readScan(request, data);
+        } catch (IllegalArgumentException | IllegalStateException | NullPointerException
+                 | DateTimeException | JsonParseException error) {
+            throw new IOException("Invalid Python scan response: " + error.getMessage(), error);
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override public ReleaseTransaction stage(ScanEvent baseline, Set<Dependency> approvedPackages)
+            throws IOException, InterruptedException {
+        Path project = baseline.project();
+        if (!sandboxes.contains(project) || baseline.activeRelease() == null || !baseline.complete())
+            throw new IOException("Remediation requires an opted-in sandbox and a complete baseline");
+        var dependencies = new ArrayList<Dependency>();
+        baseline.inventory().versions().forEach((key, versions) -> versions.forEach(version ->
+            dependencies.add(new Dependency(key.ecosystem(), key.name(), version))));
+        var findings = baseline.findings().stream().map(finding -> Map.of(
+            "ecosystem", finding.dependency().ecosystem(), "package", finding.dependency().name(),
+            "version", finding.dependency().version(), "id", finding.advisory().id(),
+            "fixed_versions", finding.advisory().fixedVersions(), "policy",
+            Map.of("actions", approvedPackages.contains(finding.dependency()) ? List.of("stage_patch") : List.of())
+        )).toList();
+        String input = JSON.toJson(Map.of("status", "findings", "findings", findings,
+            "inventory", Map.of("dependencies", dependencies)));
+        JsonObject staged = invoke(input, 1800,
+            List.of("stage-update", project.toString(), baseline.activeRelease()));
+        String candidate = staged.get("candidate").getAsString();
+        return openRelease(project, candidate, baseline.activeRelease());
+    }
+
+    ReleaseTransaction openRelease(Path project, String candidate, String baseline)
+            throws IOException, InterruptedException {
+        Process process = builder(List.of("release-session", project.toString(), candidate, baseline)).start();
+        var session = new PythonRelease(process, candidate);
+        try {
+            session.inventory = Path.of(session.response().get("project").getAsString());
+            return session;
+        } catch (IOException | InterruptedException | RuntimeException error) {
+            try { session.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+            throw error;
+        }
+    }
+
+    private static ScanEvent readScan(ScanRequest request, JsonObject data) {
+        var inventoryData = data.getAsJsonObject("inventory");
+        var inventory = new DependencyInventory(
+            list(inventoryData, "dependencies", Dependency.class), strings(inventoryData, "manifests"));
+        List<Finding> findings = new ArrayList<>();
+        for (JsonElement element : data.getAsJsonArray("findings")) {
+            JsonObject value = element.getAsJsonObject();
+            var dependency = new Dependency(value.get("ecosystem").getAsString(),
+                value.get("package").getAsString(), value.get("version").getAsString());
+            var advisory = new Advisory(value.get("id").getAsString(), nullable(value, "cve", String.class),
+                strings(value, "aliases"), nullable(value, "cvss", Double.class), nullable(value, "epss", Double.class),
+                nullable(value, "kev", Boolean.class), nullable(value, "public_exploit", Boolean.class),
+                strings(value, "fixed_versions"));
+            findings.add(new Finding(dependency, advisory));
+        }
+        var graphData = data.getAsJsonObject("graph");
+        Map<String, Dependency> nodes = new HashMap<>();
+        graphData.getAsJsonObject("nodes").asMap().forEach((key, value) ->
+            nodes.put(key, JSON.fromJson(value, Dependency.class)));
+        Map<String, List<String>> edges = new HashMap<>();
+        var edgeData = graphData.getAsJsonObject("edges");
+        edgeData.keySet().forEach(key -> edges.put(key, strings(edgeData, key)));
+        List<String> diagnostics = new ArrayList<>(strings(inventoryData, "warnings"));
+        diagnostics.addAll(strings(data, "enrichment_errors"));
+        if (data.has("scan_error")) diagnostics.add(data.get("scan_error").getAsString());
+        boolean complete = switch (data.get("status").getAsString()) {
+            case "clean", "findings" -> true;
+            case "incomplete" -> false;
+            default -> throw new IllegalArgumentException("Unknown scan status");
+        };
+        return new ScanEvent(request.source(), request.project(), findings,
+            Instant.parse(data.get("timestamp").getAsString()), inventory,
+            new DependencyGraph(nodes, edges, strings(graphData, "roots")),
+            complete, diagnostics,
+            nullable(data, "active_release", String.class), request.alert());
+    }
+
+    private static List<String> strings(JsonObject data, String key) {
+        return list(data, key, String.class);
+    }
+
+    private static <T> List<T> list(JsonObject data, String key, Class<T> type) {
+        List<T> values = new ArrayList<>();
+        for (JsonElement item : data.getAsJsonArray(key)) values.add(JSON.fromJson(item, type));
+        return values;
+    }
+
+    private static <T> T nullable(JsonObject data, String key, Class<T> type) {
+        return JSON.fromJson(data.get(key), type);
+    }
+
+    private ProcessBuilder builder(List<String> args) {
+        List<String> command = new ArrayList<>(List.of("python3", "-m", "agent"));
+        command.addAll(args);
+        var builder = new ProcessBuilder(command).directory(root.toFile())
+            .redirectError(ProcessBuilder.Redirect.INHERIT);
+        builder.environment().remove("GUARDPOLICY_WEBHOOK_SECRET");
+        return builder;
+    }
+
+    private JsonObject invoke(String input, int timeoutSeconds, List<String> args)
+            throws IOException, InterruptedException {
+        Path output = Files.createTempFile("guardpolicy-python-", ".json");
+        Path stdin = null;
+        Process process = null;
+        try {
+            var command = builder(args).redirectOutput(output.toFile());
+            if (input != null) {
+                stdin = Files.createTempFile("guardpolicy-input-", ".json");
+                Files.writeString(stdin, input, StandardCharsets.UTF_8);
+                command.redirectInput(stdin.toFile());
+            }
+            process = command.start();
+            process.getOutputStream().close();
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS))
+                throw new IOException("Python " + args.getFirst() + " timed out");
+            if (process.exitValue() != 0)
+                throw new IOException("Python " + args.getFirst() + " exited with status " + process.exitValue());
+            try (var reader = Files.newBufferedReader(output)) {
+                JsonObject reply = JSON.fromJson(reader, JsonObject.class);
+                if (reply == null) throw new IOException("Python " + args.getFirst() + " returned no JSON");
+                return reply;
+            }
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+            }
+            Files.deleteIfExists(output);
+            if (stdin != null) Files.deleteIfExists(stdin);
+        }
+    }
+
+    /** Thread safety argument: the owning worker controls the protocol, with one reader at a time. */
+    private static final class PythonRelease implements ReleaseTransaction {
+        private final Process process;
+        private final BufferedReader reader;
+        private final BufferedWriter writer;
+        private final String candidate;
+        private Path inventory;
+
+        private PythonRelease(Process process, String candidate) {
+            this.process = process;
+            this.candidate = candidate;
+            reader = process.inputReader(StandardCharsets.UTF_8);
+            writer = process.outputWriter(StandardCharsets.UTF_8);
+        }
+
+        private JsonObject response() throws IOException, InterruptedException {
+            var read = new FutureTask<>(reader::readLine);
+            Thread.startVirtualThread(read);
+            try {
+                String line = read.get(315, TimeUnit.SECONDS);
+                if (line == null) throw new EOFException("Python release session ended before acknowledging operation");
+                return JsonParser.parseString(line).getAsJsonObject();
+            } catch (ExecutionException | TimeoutException | JsonParseException error) {
+                throw new IOException("Python release response failed", error);
+            } finally {
+                read.cancel(true);
+            }
+        }
+
+        private boolean run(String command) throws IOException, InterruptedException {
+            writer.write(command);
+            writer.newLine();
+            writer.flush();
+            return response().get("ok").getAsBoolean();
+        }
+
+        private void require(String command) throws IOException, InterruptedException {
+            if (!run(command)) throw new IOException("Release operation failed: " + command);
+        }
+
+        /** {@inheritDoc} */
+        @Override public String candidateName() { return candidate; }
+        /** {@inheritDoc} */
+        @Override public Path inventoryPath() { return inventory; }
+        /** {@inheritDoc} */
+        @Override public boolean test() throws IOException, InterruptedException { return run("test"); }
+        /** {@inheritDoc} */
+        @Override public boolean preflight() throws IOException, InterruptedException { return run("preflight"); }
+        /** {@inheritDoc} */
+        @Override public void activate() throws IOException, InterruptedException { require("activate"); }
+        /** {@inheritDoc} */
+        @Override public boolean health() throws IOException, InterruptedException { return run("health"); }
+        /** {@inheritDoc} */
+        @Override public void commit() throws IOException, InterruptedException { require("commit"); }
+        /** {@inheritDoc} */
+        @Override public void rollback() throws IOException, InterruptedException { require("rollback"); }
+
+        /** {@inheritDoc} */
+        @Override public void close() throws IOException {
+            boolean interrupted = Thread.interrupted();
+            try {
+                if (interrupted) process.descendants().forEach(ProcessHandle::destroy);
+                try {
+                    writer.close();
+                } catch (IOException error) {
+                    if (process.isAlive()) throw error;
+                } finally {
+                    try {
+                        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                            process.descendants().forEach(ProcessHandle::destroyForcibly);
+                            if (!process.waitFor(5, TimeUnit.SECONDS))
+                                throw new IOException("Python release session did not confirm shutdown");
+                        }
+                    } finally {
+                        if (!process.isAlive()) reader.close();
+                    }
+                }
+                if (process.exitValue() != 0) throw new IOException("Python release session failed");
+            } catch (InterruptedException error) {
+                interrupted = true;
+                process.descendants().forEach(ProcessHandle::destroy);
+                throw new IOException("Interrupted while closing release session", error);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+    }
+}
