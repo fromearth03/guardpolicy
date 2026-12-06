@@ -74,8 +74,9 @@ logs evidence for review.
 
 ## Update and rollback
 
-With Python, Java, npm, Node.js and Go installed, run the automatic repair in a
-fresh sandbox:
+The full repair demo requires Python with pip and venv, Node.js with npm, Go, Rust
+with Cargo, Java 17+ with Maven, .NET SDK 9, PHP with Composer 2.9+, and Ruby with Bundler.
+Run the automatic repair in a fresh sandbox:
 
 ```bash
 bash scripts/build-core.sh
@@ -83,14 +84,25 @@ python3 -m agent repair-demo
 python3 -m agent dashboard --release-report data/auto-update/latest-release.json
 ```
 
-The updater installs the sandbox's pinned baseline dependencies, generates an inventory
-from the npm lockfile and Go's resolved module list, and checks OSV. It selects published
-same-major upgrades that clear all known advisories, edits the real package manifests,
-and prepares a candidate. It runs the npm and Go tests, checks the HTTP health endpoint,
-rescans, and promotes the candidate after verification. The dashboard's Maintenance view
-shows the version changes, advisory counts before and after, and the release checks.
-The updater demo currently exercises direct npm and Go dependencies. Detection covers
-all eight ecosystems above.
+The updater installs pinned baseline dependencies, generates a CycloneDX inventory from
+resolved package-manager metadata, and checks OSV. It selects published same-major upgrades,
+updates the real declarations, and verifies the versions installed in a new candidate.
+The eight smoke tests, HTTP health check and full dependency rescan gate promotion.
+Maintenance shows the exact versions and advisory counts before and after the release.
+
+| Updating | Sandbox declaration |
+|---|---|
+| npm | Direct `dependencies` in `npm/package.json` |
+| Go | Direct requirements in `go/go.mod` |
+| Python | Exact pins in `python/requirements.txt`, installed into an isolated virtual environment |
+| Rust | Exact pins in the top-level `[dependencies]` table in `rust/Cargo.toml` |
+| Java | Inline versions on direct dependencies in `java/pom.xml` |
+| .NET | Direct `PackageReference` versions in `dotnet/Sandbox.csproj` |
+| PHP | Direct requirements in `php/composer.json` |
+| Ruby | Explicit gem pins in `ruby/Gemfile` |
+
+Transitive versions are included in the rescan. A transitive advisory or unsupported
+declaration needs a compatible direct upgrade or manual review before promotion.
 
 Run `bash scripts/demo.sh` for the separate controller test that demonstrates a
 blocked candidate, an injected health failure followed by rollback, and successful

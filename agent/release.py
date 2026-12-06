@@ -20,20 +20,20 @@ def _link(pointer, target):
         temporary.unlink(missing_ok=True)
 
 
-def _check(command, path, phase):
+def _check(command, path, phase, timeout=120):
     if not isinstance(command, list) or not command or any(type(part) is not str for part in command):
         raise ValueError('Check commands must be nonempty argument arrays')
     # These commands are selected by the operator, never read from findings or DSL.
     env = dict(os.environ, GUARDPOLICY_PHASE=phase, GUARDPOLICY_RELEASE=str(path))
     try:
-        process = subprocess.run(command, cwd=path, env=env, timeout=120, check=False, stdout=sys.stderr)
+        process = subprocess.run(command, cwd=path, env=env, timeout=timeout, check=False, stdout=sys.stderr)
         return process.returncode == 0
     except (subprocess.TimeoutExpired, OSError):
         return False
 
 
 def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, update_evidence=None,
-            expected_active: Path | None = None):
+            expected_active: Path | None = None, test_timeout=120):
     """Scan and check a staged release, then atomically update the active pointer."""
     store = store.resolve(strict=True)
     versions = (store / 'versions').resolve(strict=True)
@@ -61,7 +61,7 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
             return directory
 
         baseline = scan(inventory_path(prior))
-        tests = _check(config['test'], candidate, 'test')
+        tests = _check(config['test'], candidate, 'test', timeout=test_timeout)
         ready = tests and _check(config['health'], candidate, 'preflight')
         updated = scan(inventory_path(candidate))
         result = check_candidate(baseline, updated, tests_passed=tests, health_ok=ready)

@@ -1,0 +1,6 @@
+{
+  "name": "guardpolicy/sandbox",
+  "require": {
+    "symfony/process": "6.4.0"
+  }
+}

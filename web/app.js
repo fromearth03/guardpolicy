@@ -299,7 +299,9 @@ function renderSystem(health, release, releaseFailed) {
 
   if (release) {
     const tone = release.status === 'promoted' ? 'good' : 'warn';
-    showState('decision', releaseLabels[release.status] || release.status, dateLabel(release.timestamp), tone);
+    const count = release.status === 'promoted' ? release.update_evidence?.changes?.length : 0;
+    const updated = count ? `${count} ${count === 1 ? 'dependency' : 'dependencies'} updated · ` : '';
+    showState('decision', releaseLabels[release.status] || release.status, updated + dateLabel(release.timestamp), tone);
   } else {
     showState('decision', releaseFailed ? 'Unavailable' : 'No decision recorded', '');
   }

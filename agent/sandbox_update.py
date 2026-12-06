@@ -1,68 +1,41 @@
-"""Build and verify real dependency updates for GuardPolicy's owned sandbox fixture."""
+"""Build and verify real dependency updates for GuardPolicy's owned sandbox."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
-import json
-import os
+from functools import partial
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 from tempfile import mkdtemp
+from urllib.parse import quote
 from uuid import uuid4
 
 from .controller import scan, write_report
 from .feeds import fetch_json
 from .inventory import collect
 from .release import promote
+from .sandbox_packages import (LAYOUT, available_versions, direct_dependencies, ignore_build_outputs,
+                               package_inventory, package_name, update_pin)
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'fixtures' / 'auto-update'
 OSV_QUERY = 'https://api.osv.dev/v1/query'
-NAME = re.compile(r'@?[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*')
-VERSION = re.compile(r'v?([0-9]+)\.([0-9]+)\.([0-9]+)')
-NPM = ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund']
+NAME = re.compile(r'@?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
+MAVEN_NAME = re.compile(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]*')
+VERSION = re.compile(r'v?[0-9]+(?:\.[0-9]+){0,3}')
 
 
-def run(release, command, *, capture=False):
-    env = dict(os.environ, GOTOOLCHAIN='local')
-    env.pop('GOFLAGS', None)
-    result = subprocess.run(
-        command, cwd=release, env=env, text=True, check=True, timeout=120,
-        stdout=subprocess.PIPE if capture else sys.stderr,
-    )
-    return result.stdout
-
-
-def read_modules(text):
-    decoder = json.JSONDecoder()
-    index = 0
-    while index < len(text):
-        if text[index].isspace():
-            index += 1
-            continue
-        module, index = decoder.raw_decode(text, index)
-        if module.get('Main'):
-            continue
-        if module.get('Replace') or not module.get('Version'):
-            raise ValueError('The sandbox module list has an unresolved package')
-        yield module['Path'], module['Version'].removeprefix('v')
-
-
-def generate_inventory(release):
-    packages = list(collect(release / 'npm').dependencies)
-    if not packages:
-        raise ValueError('npm did not produce a resolved dependency inventory')
-    components = [
-        {'type': 'library', 'name': item.name, 'version': item.version,
-         'purl': f'pkg:npm/{item.name}@{item.version}'}
-        for item in packages
-    ]
-    module_output = run(release / 'go', ['go', 'list', '-m', '-json', 'all'], capture=True)
-    for name, version in read_modules(module_output):
-        components.append({'type': 'library', 'name': name, 'version': version,
-                           'purl': f'pkg:golang/{name}@{version}'})
+def generate_inventory(release, *, demo_baseline=False, changes=()):
+    components = []
+    for item in package_inventory(release, demo_baseline=demo_baseline, changes=changes):
+        purl_type = LAYOUT[item.ecosystem][2]
+        name = item.name.replace(':', '/', 1) if item.ecosystem == 'Maven' else item.name
+        purl = f"pkg:{purl_type}/{quote(name, safe='/')}@{quote(item.version, safe='')}"
+        components.append({'type': 'library', 'name': item.name, 'version': item.version, 'purl': purl})
+    if not components:
+        raise ValueError('No supported sandbox dependencies resolved')
     inventory_folder = release / 'scan'
     write_report(inventory_folder / 'bom.json', {
         'bomFormat': 'CycloneDX', 'specVersion': '1.6', 'version': 1, 'components': components,
@@ -71,8 +44,10 @@ def generate_inventory(release):
 
 
 def version_key(value):
-    match = VERSION.fullmatch(value)
-    return tuple(map(int, match.groups())) if match else None
+    if not isinstance(value, str) or not VERSION.fullmatch(value):
+        return None
+    parts = tuple(map(int, value.removeprefix('v').split('.')))
+    return parts + (0,) * (4 - len(parts))
 
 
 def has_advisories(ecosystem, package, version):
@@ -81,16 +56,7 @@ def has_advisories(ecosystem, package, version):
     })
     if not isinstance(result, dict) or result.get('error') or not isinstance(result.get('vulns', []), list):
         raise ValueError('Cannot verify the proposed dependency against OSV')
-    # An unfinished result cannot authorize a version.
     return bool(result.get('vulns') or result.get('next_page_token'))
-
-
-def available_versions(release, ecosystem, package):
-    if ecosystem == 'npm':
-        result = json.loads(run(release / 'npm', ['npm', 'view', '--json', package, 'versions'], capture=True))
-        return result if isinstance(result, list) else [result]
-    result = json.loads(run(release / 'go', ['go', 'list', '-m', '-versions', '-json', package], capture=True))
-    return result.get('Versions', [])
 
 
 def plan_updates(report, direct_packages, available, lookup=has_advisories):
@@ -104,56 +70,40 @@ def plan_updates(report, direct_packages, available, lookup=has_advisories):
         if key not in installed:
             raise ValueError('A finding does not match the baseline inventory')
         groups.setdefault(key, []).append(finding)
-    changes = []
-    for (ecosystem, name, original), findings in sorted(groups.items()):
-        if (ecosystem, name) not in direct_packages or not NAME.fullmatch(name):
+    for ecosystem, name, _ in groups:
+        pattern = MAVEN_NAME if ecosystem == 'Maven' else NAME
+        if (ecosystem, package_name(ecosystem, name)) not in direct_packages or not pattern.fullmatch(name):
             raise ValueError(f'No direct update adapter is configured for {ecosystem} {name}')
-        current = version_key(original)
-        if current is None or not any('stage_patch' in item['policy']['actions'] for item in findings):
-            raise ValueError(f'No policy-approved update for {name}')
-        listed = {
-            suggestion.removeprefix('v')
-            for entry in findings for suggestion in entry['fixed_versions']
-            if version_key(suggestion) and version_key(suggestion) > current
-            and version_key(suggestion)[0] == current[0]
-        }
-        published = {value.removeprefix('v') for value in available(ecosystem, name) if version_key(value)}
-        # Recheck each listed fix against all advisories. If those fixes overlap
-        # with a later advisory, try newer published versions of the same major.
-        versions = sorted(listed & published, key=version_key)
-        if listed:
-            first_fix = min(map(version_key, listed))
-            later = {value for value in published - listed
-                     if version_key(value)[0] == current[0] and version_key(value) >= first_fix}
-            versions.extend(sorted(later, key=version_key, reverse=True)[:8])
-        candidate = next((version for version in versions if not lookup(ecosystem, name, version)), None)
-        if candidate is None:
-            raise ValueError(f'OSV did not verify an available same-major upgrade for {name}')
-        changes.append({
-            'ecosystem': ecosystem, 'package': name, 'from': original, 'to': candidate,
-            'advisories': sorted({item['id'] for item in findings}),
-        })
-    return changes
+    plan = partial(_choose_update, available=available, lookup=lookup)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(plan, sorted(groups.items())))
 
 
-def direct_dependencies(release):
-    npm_file = json.loads((release / 'npm/package.json').read_text())
-    go_file = json.loads(run(release / 'go', ['go', 'mod', 'edit', '-json'], capture=True))
-    return {('npm', name) for name in npm_file.get('dependencies', {})} | {
-        ('Go', item['Path']) for item in go_file.get('Require', []) if not item.get('Indirect', False)
-    }
+def _choose_update(entry, *, available, lookup):
+    (ecosystem, name, original), findings = entry
+    current = version_key(original)
+    if current is None or not any('stage_patch' in item['policy']['actions'] for item in findings):
+        raise ValueError(f'No policy-approved update for {name}')
+    listed = {key for finding in findings for version in finding['fixed_versions']
+              if (key := version_key(version)) and key > current and key[0] == current[0]}
+    published = {value.removeprefix('v') for value in available(ecosystem, name) if version_key(value)}
+    exact_fixes = {value for value in published if version_key(value) in listed}
 
+    def release_order(value):
+        return version_key(value), value
 
-def apply_updates(candidate, changes):
-    for update in changes:
-        package, version, ecosystem = update['package'], update['to'], update['ecosystem']
-        print(f'Updating {ecosystem} {package}: {update["from"]} → {version}', file=sys.stderr)
-        if ecosystem == 'npm':
-            run(candidate / 'npm', NPM + ['--save-exact', '--', f'{package}@{version}'])
-        elif ecosystem == 'Go':
-            run(candidate / 'go', ['go', 'get', f'{package}@v{version}'])
-        else:
-            raise ValueError(f'Unsupported update adapter: {ecosystem}')
+    versions = sorted(exact_fixes, key=release_order)
+    # A listed fix may still match another advisory. Check newer same-major releases too.
+    if listed:
+        first_fix = min(listed)
+        later = {value for value in published - exact_fixes
+                 if version_key(value)[0] == current[0] and version_key(value) >= first_fix}
+        versions.extend(sorted(later, key=release_order, reverse=True)[:8])
+    candidate = next((version for version in versions if not lookup(ecosystem, name, version)), None)
+    if candidate is None:
+        raise ValueError(f'OSV did not verify an available same-major upgrade for {name}')
+    return {'ecosystem': ecosystem, 'package': name, 'from': original, 'to': candidate,
+            'advisories': sorted({item['id'] for item in findings})}
 
 
 def prepare_sandbox(output: Path):
@@ -162,9 +112,7 @@ def prepare_sandbox(output: Path):
     store = Path(mkdtemp(prefix='sandbox-', dir=output.resolve()))
     baseline = store / 'versions/baseline'
     shutil.copytree(FIXTURE, baseline)
-    run(baseline / 'npm', NPM)
-    run(baseline / 'go', ['go', 'mod', 'download'])
-    generate_inventory(baseline)
+    generate_inventory(baseline, demo_baseline=True)
     (store / 'active').symlink_to(baseline, target_is_directory=True)
     write_report(store / 'checks.json', {
         'test': [sys.executable, 'test_release.py'], 'health': [sys.executable, 'health.py'],
@@ -200,24 +148,27 @@ def repair_sandbox(store, baseline, baseline_scan, name=None):
 
 def _repair(store, baseline, baseline_scan, name):
     changes = plan_updates(baseline_scan, direct_dependencies(baseline),
-                           lambda ecosystem, name: available_versions(baseline, ecosystem, name))
+                           lambda ecosystem, package: available_versions(baseline, ecosystem, package))
     if not changes:
         raise ValueError('The sandbox had no matching advisories to repair')
     candidate = baseline.parent / name
-    shutil.copytree(baseline, candidate, ignore=shutil.ignore_patterns('node_modules', 'scan'))
-    apply_updates(candidate, changes)
-    generate_inventory(candidate)
-    resolved = collect(candidate / 'scan').dependencies
-    versions = {(dep.ecosystem, dep.name, dep.version) for dep in resolved}
+    shutil.copytree(baseline, candidate, ignore=ignore_build_outputs)
     for item in changes:
-        package = item['ecosystem'], item['package']
-        if (*package, item['to']) not in versions or (*package, item['from']) in versions:
+        print(f"Updating {item['ecosystem']} {item['package']}: {item['from']} → {item['to']}", file=sys.stderr)
+        update_pin(candidate, item['ecosystem'], item['package'], item['to'])
+    generate_inventory(candidate, changes=changes)
+    inventory = collect(candidate / 'scan')
+    if inventory.warnings:
+        raise ValueError('Could not verify the candidate inventory: ' + '; '.join(inventory.warnings))
+    versions = {(dep.ecosystem, package_name(dep.ecosystem, dep.name), version_key(dep.version))
+                for dep in inventory.dependencies}
+    for item in changes:
+        ecosystem = item['ecosystem']
+        package = ecosystem, package_name(ecosystem, item['package'])
+        if (*package, version_key(item['to'])) not in versions or (*package, version_key(item['from'])) in versions:
             raise ValueError(f'The resolved inventory did not confirm the update for {package[1]}')
     return promote(store, name, store / 'checks.json', inventory_subdir='scan', expected_active=baseline,
-                   update_evidence={
-        'scope': 'Automatic sandbox updates',
-        'changes': changes,
-    })
+                   test_timeout=300, update_evidence={'scope': 'Automatic sandbox updates', 'changes': changes})
 
 
 def repair_demo(output: Path):

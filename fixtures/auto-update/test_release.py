@@ -1,4 +1,4 @@
-"""Run both real package test suites for a prepared sandbox release."""
+"""Run sequential smoke tests against the sandbox's installed dependencies."""
 from pathlib import Path
 import os
 import subprocess
@@ -6,9 +6,23 @@ import subprocess
 
 def main():
     root = Path.cwd()
-    env = dict(os.environ, GOTOOLCHAIN='local')
-    for directory, command in [('npm', ['npm', 'test']), ('go', ['go', 'test', './...'])]:
-        result = subprocess.run(command, cwd=root / directory, env=env, timeout=110)
+    env = dict(os.environ, GOTOOLCHAIN='local', BUNDLE_PATH='.bundle-packages',
+               BUNDLE_DISABLE_SHARED_GEMS='1', DOTNET_CLI_TELEMETRY_OPTOUT='1')
+    suites = {
+        'npm': ['npm', 'test'],
+        'go': ['go', 'test', './...'],
+        'python': ['.sandbox-python/bin/python', '-I', 'check.py'],
+        'rust': ['cargo', 'test', '--locked'],
+        'java': ['mvn', '-B', '-ntp', 'test'],
+        'dotnet': ['dotnet', 'run', '--no-restore'],
+        'php': ['php', 'check.php'],
+        'ruby': ['bundle', 'exec', 'ruby', 'check.rb'],
+    }
+    for directory, command in suites.items():
+        project = root / directory
+        if not project.is_dir():
+            continue
+        result = subprocess.run(command, cwd=project, env=env, timeout=240)
         if result.returncode:
             return result.returncode
     return 0

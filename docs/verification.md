@@ -15,8 +15,16 @@ and production deployment hooks still need application-specific configuration.
 An independent scheduled watcher run on a fresh sandbox also found six advisory
 records, applied the two updates, and promoted the candidate after a clean rescan.
 
-The 19 automated tests cover all eight inventory adapters, CVSS parsing, feed failure,
-missing evidence, release decisions, and webhook authentication and filtering. The original
+An expanded sandbox run starting from a signed test alert upgraded eight direct
+dependencies across npm, Go, Python, Rust, Maven, NuGet, Composer and RubyGems.
+All eight smoke tests and both HTTP health checks passed. The candidate scan cleared
+23 advisory records, introduced zero, and the release was promoted. In the earlier
+run the .NET SDK lacked build files, so the release gate kept the baseline active
+despite a clean candidate scan. The rerun used a checksum-verified SDK in the workspace.
+
+The 21 automated tests cover all eight inventory adapters, CVSS parsing, feed failure,
+missing evidence, release decisions, updating pinned dependency versions, and webhook
+authentication and filtering. The original
 Assignment 2 harness remains in its own folder. Chromium rendered the scan findings
 and the verified release decision using the local dashboard API.
 
