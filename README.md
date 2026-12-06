@@ -17,6 +17,11 @@ python3 -m agent dashboard
 
 Open http://127.0.0.1:8765. To scan every five minutes, run
 `python3 -m agent watch /path/to/project`. For CI, use `scan /path/to/project --gate`.
+The dashboard has separate Overview, Advisory Findings, Maintenance, and Source Review pages.
+Overview refreshes every 30 seconds. With `--release-store /path/to/store` it reads the active
+release pointer and the latest decision. With `--health-url http://127.0.0.1:8080/health` it probes
+the configured local app and shows its latest HTTP status, response time, and check time.
+The release decision and its recorded checks are shown separately from the live probe.
 The report lists affected versions, known fixes, EPSS scores, matched rules and coverage
 notices. Missing optional risk data stays unknown in the report. The assignment rules
 take zero or false for unavailable scores and flags. The scan gate blocks findings

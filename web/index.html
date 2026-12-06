@@ -8,27 +8,50 @@
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#overview">Skip to overview</a>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <aside class="sidebar">
     <a href="#overview" class="brand"><span class="mark" aria-hidden="true">G</span><span>GuardPolicy<small>Security console</small></span></a>
-    <nav aria-label="Dashboard sections">
-      <a class="nav-link active" href="#overview" aria-current="location">Overview</a>
+    <nav aria-label="Dashboard pages">
+      <a class="nav-link active" href="#overview" aria-current="page">Overview</a>
       <a class="nav-link" href="#findings">Advisory findings</a>
       <a class="nav-link" href="#maintenance">Maintenance</a>
+      <a class="nav-link" href="#source-review">Source review</a>
     </nav>
     <div class="sidebar-footer"><button id="theme" type="button" aria-pressed="false">Dark mode</button></div>
   </aside>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <header class="top-bar">
       <span id="project">Waiting for a scan report</span>
       <span id="connection" role="status" class="connection">Loading report</span>
     </header>
     <div class="content">
-      <section id="overview" aria-labelledby="title">
+      <section id="overview" data-page aria-labelledby="title">
         <div class="section-header">
-          <div><h1 id="title">Security overview</h1><p id="scan-time" class="secondary">Latest dependency scan</p></div>
-          <button id="refresh" class="primary" type="button">Refresh report</button>
+          <h1 id="title" tabindex="-1">System overview</h1>
+          <button id="refresh" class="primary" type="button">Refresh status</button>
+        </div>
+        <div class="panel system-status" aria-label="Current system status">
+          <section class="status-item" aria-labelledby="service-title">
+            <h2 id="service-title">Service health</h2>
+            <strong id="service-state" class="state-value">Checking</strong>
+            <p id="service-detail" class="secondary"></p>
+          </section>
+          <section class="status-item" aria-labelledby="active-title">
+            <h2 id="active-title">Active release</h2>
+            <strong id="active-state" class="state-value">Checking</strong>
+            <p id="active-detail" class="secondary"></p>
+          </section>
+          <section class="status-item" aria-labelledby="decision-title">
+            <h2 id="decision-title">Last release decision</h2>
+            <strong id="decision-state" class="state-value">Loading</strong>
+            <p id="decision-detail" class="secondary"></p>
+            <a href="#maintenance">View release checks</a>
+          </section>
+        </div>
+        <div class="section-header scan-heading">
+          <div><h2>Latest dependency scan</h2><p id="scan-time" class="secondary">No scan loaded</p></div>
+          <a href="#findings">View findings</a>
         </div>
         <div class="stats" aria-label="Scan summary">
           <article class="panel stat"><p>Packages checked</p><strong id="packages">-</strong><small id="ecosystem-count">Resolved inventory</small></article>
@@ -51,44 +74,49 @@
         </div>
       </section>
 
-      <section id="findings" class="panel findings" aria-labelledby="findings-title">
-        <div class="table-head">
-          <div><h2 id="findings-title">Advisory findings</h2><p id="table-summary" class="secondary" aria-live="polite">No scan loaded</p></div>
-          <div class="controls">
-            <label class="filter"><span class="sr-only">Search findings</span><input id="search" type="search" placeholder="Search package or CVE"></label>
-            <label class="filter"><span class="sr-only">Filter by ecosystem</span><select id="ecosystem"><option value="">All ecosystems</option></select></label>
+      <section id="findings" data-page aria-labelledby="findings-title" hidden>
+        <div class="section-header"><h1 id="findings-title" tabindex="-1">Advisory findings</h1></div>
+        <div class="panel findings">
+          <div class="table-head">
+            <p id="table-summary" class="secondary" aria-live="polite">No scan loaded</p>
+            <div class="controls">
+              <label class="filter"><span class="sr-only">Search findings</span><input id="search" type="search" placeholder="Search package or CVE"></label>
+              <label class="filter"><span class="sr-only">Filter by ecosystem</span><select id="ecosystem"><option value="">All ecosystems</option></select></label>
+            </div>
           </div>
-        </div>
-        <p id="empty" class="secondary empty">Run a scan to populate findings.</p>
-        <div class="table-scroll" tabindex="0" aria-label="Advisory table">
-          <table id="finding-table" hidden>
-            <thead><tr><th scope="col">Package</th><th scope="col">Advisory</th><th scope="col">CVSS</th><th scope="col">EPSS</th><th scope="col">Policy decision</th></tr></thead>
-            <tbody id="rows"></tbody>
-          </table>
+          <p id="empty" class="secondary empty">Run a scan to populate findings.</p>
+          <div class="table-scroll" tabindex="0" aria-label="Advisory table">
+            <table id="finding-table" hidden>
+              <thead><tr><th scope="col">Package</th><th scope="col">Advisory</th><th scope="col">CVSS</th><th scope="col">EPSS</th><th scope="col">Policy decision</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
-      <section id="maintenance" aria-labelledby="maintenance-title">
+      <section id="maintenance" data-page aria-labelledby="maintenance-title" hidden>
         <div class="section-header">
-          <div><h2 id="maintenance-title" class="section-title">Maintenance</h2><p class="secondary">Scan checks and release verification.</p></div>
+          <h1 id="maintenance-title" tabindex="-1">Maintenance</h1>
         </div>
         <div class="maintenance">
           <section class="panel detail-card" aria-labelledby="scan-checks-title">
-            <h3 id="scan-checks-title">Scan checks</h3>
+            <h2 id="scan-checks-title">Scan checks</h2>
             <dl id="checks" class="detail-list"></dl>
             <div id="warnings" class="warnings" hidden><h4>Coverage and feed notices</h4><ul id="warning-list"></ul></div>
           </section>
           <section id="release-card" class="panel detail-card" aria-labelledby="release-title">
-            <h3 id="release-title">Latest fix and release decision</h3>
+            <h2 id="release-title">Latest fix and release decision</h2>
             <p id="release-status" class="secondary">No release report configured.</p>
             <dl id="release-evidence" class="detail-list"></dl>
             <div id="release-changes" class="release-changes"></div>
           </section>
-          <section id="source-review" class="panel detail-card" aria-labelledby="source-title">
-            <h3 id="source-title">C/C++ source review</h3>
-            <p id="source-model" class="secondary">No source review attached to this scan.</p>
-            <ul id="source-list"></ul>
-          </section>
+        </div>
+      </section>
+      <section id="source-review" data-page aria-labelledby="source-title" hidden>
+        <div class="section-header"><h1 id="source-title" tabindex="-1">C/C++ source review</h1></div>
+        <div class="panel detail-card source-panel">
+          <p id="source-model" class="secondary">No source review attached to this scan.</p>
+          <ul id="source-list" hidden></ul>
         </div>
       </section>
     </div>

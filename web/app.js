@@ -11,6 +11,7 @@ const releaseLabels = {promoted: 'Promoted', rolled_back: 'Rolled back', blocked
 const integer = new Intl.NumberFormat();
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 let report;
+let releaseVersion;
 let refreshing = false;
 
 function element(tag, label, className) {
@@ -58,16 +59,29 @@ $('theme').addEventListener('click', () => {
   try { localStorage.setItem('guardpolicy-theme', theme); } catch { /* Theme persists for this page. */ }
 });
 
-function updateNavigation() {
-  const selected = location.hash || '#overview';
+const pages = new Map([...document.querySelectorAll('[data-page]')].map(page => ['#' + page.id, page]));
+
+function updateNavigation(moveFocus = false) {
+  const selected = pages.has(location.hash) ? location.hash : '#overview';
+  for (const [route, page] of pages) page.hidden = route !== selected;
   for (const link of document.querySelectorAll('.nav-link')) {
     const active = link.hash === selected;
     link.classList.toggle('active', active);
-    if (active) link.setAttribute('aria-current', 'location');
+    if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  const heading = pages.get(selected).querySelector('h1');
+  document.title = 'GuardPolicy | ' + heading.textContent;
+  if (moveFocus) {
+    window.scrollTo(0, 0);
+    heading.focus({preventScroll: true});
+  }
 }
-window.addEventListener('hashchange', updateNavigation);
+window.addEventListener('hashchange', () => updateNavigation(true));
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  $('main-content').focus();
+});
 updateNavigation();
 
 function detailRow(label, value, tone) {
@@ -119,10 +133,10 @@ function renderCharts(ecosystems) {
   const entries = Array.from(counts, ([id, count]) => ({id, label: nameOf(id), count}))
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   drawBars($('ecosystem-bars'), entries, id => {
-    $('ecosystem').value = $('ecosystem').value === id ? '' : id;
+    $('ecosystem').value = id;
+    $('search').value = '';
     renderRows();
-    if (location.hash !== '#findings') location.hash = 'findings';
-    $('ecosystem').focus();
+    location.hash = 'findings';
   });
   drawBars($('risk-bars'), ranges);
   const scored = report.findings.length - ranges[4].count;
@@ -206,14 +220,14 @@ function renderReleaseChanges(release) {
       changes.append(row);
     }
     const updateTitle = release.status === 'promoted'
-      ? 'Dependency updates in the active sandbox release'
+      ? 'Dependency updates in the promoted release'
       : 'Dependency updates in the staged candidate';
     target.append(element('h4', updateTitle), changes,
       element('p', `Sandbox scan: ${evidence.before_advisories} before → ${evidence.after_advisories} after`, 'secondary'));
   }
   const promoted = release.status === 'promoted';
   for (const [label, items] of [
-    [promoted ? 'Advisory records cleared in the active release' : 'Advisory records cleared in the candidate scan', release.removed_findings],
+    [promoted ? 'Advisory records cleared in the promoted release' : 'Advisory records cleared in the candidate scan', release.removed_findings],
     ['Unresolved advisory records in the candidate', release.remaining_findings],
   ]) {
     if (!items?.length) continue;
@@ -231,39 +245,69 @@ function renderReleaseChanges(release) {
   }
 }
 
-async function renderRelease() {
-  try {
-    const response = await fetch('/api/release', {cache: 'no-store'});
-    if (!response.ok) throw new Error('Release report unavailable');
-    const release = await response.json();
-    if (!release) {
-      $('release-status').textContent = 'No release report configured.';
-      $('release-evidence').replaceChildren();
-      $('release-changes').replaceChildren();
-      return;
-    }
-    const scope = release.update_evidence?.scope ? release.update_evidence.scope + ' · ' : '';
-    $('release-status').textContent = `${scope}${releaseLabels[release.status] || release.status} · ${dateLabel(release.timestamp)}`;
-    $('release-evidence').replaceChildren(
-      detailRow('Active release', release.active || 'Unknown'),
-      detailRow('Candidate', release.candidate || 'Unknown'),
-      checkRow('Candidate tests', release.tests_passed, 'Failed'),
-      checkRow('Health check', release.status === 'rolled_back' ? false : release.health_ok, 'Failed'),
-      checkRow('Rescan coverage', release.scans_complete, 'Incomplete'),
-      detailRow(release.status === 'promoted' ? 'Advisory records cleared in release' : 'Advisory records cleared in candidate',
-        integer.format(release.removed_findings.length)),
-      detailRow('Advisory records remaining in candidate', integer.format(release.remaining_findings.length)),
-    );
-    renderReleaseChanges(release);
-  } catch {
-    $('release-status').textContent = 'Release report unavailable.';
+function renderRelease(release, failed) {
+  if (!release || failed) {
+    $('release-status').textContent = failed ? 'Release report unavailable.' : 'No release decision recorded.';
     $('release-evidence').replaceChildren();
     $('release-changes').replaceChildren();
+    return;
+  }
+  const scope = release.update_evidence?.scope ? release.update_evidence.scope + ' · ' : '';
+  $('release-status').textContent = `${scope}${releaseLabels[release.status] || release.status} · ${dateLabel(release.timestamp)}`;
+  $('release-evidence').replaceChildren(
+    detailRow('Active release at decision', release.active || 'Unknown'),
+    detailRow('Candidate', release.candidate || 'Unknown'),
+    checkRow('Candidate tests', release.tests_passed, 'Failed'),
+    checkRow('Preflight health', release.health_ok, release.tests_passed === false ? 'Skipped' : 'Failed'),
+    checkRow('Post-activation health', release.activation_health_ok, 'Failed'),
+    checkRow('Rescan coverage', release.scans_complete, 'Incomplete'),
+    detailRow(release.status === 'promoted' ? 'Advisory records cleared in release' : 'Advisory records cleared in candidate',
+      integer.format(release.removed_findings.length)),
+    detailRow('Advisory records remaining in candidate', integer.format(release.remaining_findings.length)),
+  );
+  renderReleaseChanges(release);
+}
+
+function showState(id, label, detail, tone = 'neutral') {
+  $(id + '-state').textContent = label;
+  $(id + '-state').dataset.tone = tone;
+  $(id + '-detail').textContent = detail;
+}
+
+function renderSystem(health, release, releaseFailed) {
+  const service = health?.service;
+  if (service?.state === 'not_configured') {
+    showState('service', 'Monitoring off', 'No live health endpoint configured');
+  } else if (service) {
+    const states = {healthy: 'Healthy', unhealthy: 'Unhealthy', unreachable: 'Unreachable'};
+    const detail = service.status_code ? `HTTP ${service.status_code} · ${service.elapsed_ms} ms` : 'No HTTP response';
+    showState('service', states[service.state], `${detail} · ${dateLabel(service.checked_at)}`,
+      service.state === 'healthy' ? 'good' : 'warn');
+  } else {
+    showState('service', 'Status unavailable', 'Could not reach the dashboard health API', 'warn');
+  }
+
+  if (health?.release.state === 'active') {
+    showState('active', health.release.name, 'Current release pointer');
+  } else if (release?.active && health?.release.state !== 'unavailable') {
+    showState('active', release.active, 'Last recorded · ' + dateLabel(release.timestamp));
+  } else if (health?.release.state === 'not_configured') {
+    showState('active', 'Monitoring off', 'No release store configured');
+  } else {
+    showState('active', 'Unavailable', 'Could not verify the active release', 'warn');
+  }
+
+  if (release) {
+    const tone = release.status === 'promoted' ? 'good' : 'warn';
+    showState('decision', releaseLabels[release.status] || release.status, dateLabel(release.timestamp), tone);
+  } else {
+    showState('decision', releaseFailed ? 'Unavailable' : 'No decision recorded', '');
   }
 }
 
 function renderSourceReview() {
   const review = report.source_review;
+  $('source-list').hidden = !review;
   if (!review) {
     $('source-model').textContent = 'No source review attached to this scan.';
     $('source-list').replaceChildren();
@@ -279,8 +323,8 @@ function renderSourceReview() {
 function renderReport() {
   const ecosystems = [...new Set(report.inventory.dependencies.map(item => item.ecosystem))]
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  $('project').textContent = report.project;
-  $('scan-time').textContent = 'Last scan · ' + dateLabel(report.timestamp);
+  $('project').textContent = 'Scan target: ' + report.project;
+  $('scan-time').textContent = report.project + ' · ' + dateLabel(report.timestamp);
   $('packages').textContent = integer.format(report.checked_packages);
   $('ecosystem-count').textContent = `Across ${ecosystems.length} ${ecosystems.length === 1 ? 'ecosystem' : 'ecosystems'}`;
   $('advisories').textContent = integer.format(report.findings.length);
@@ -302,23 +346,33 @@ async function refresh() {
   refreshing = true;
   $('refresh').disabled = true;
   try {
-    const response = await fetch('/api/report', {cache: 'no-store'});
-    if (!response.ok) throw new Error('Unable to load report');
-    const latest = await response.json();
+    const [scanResult, releaseResult, healthResult] = await Promise.allSettled(
+      ['/api/report', '/api/release', '/api/health'].map(async url => {
+        const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(7000)});
+        if (!response.ok) throw new Error('Unable to load status');
+        return response.json();
+      }),
+    );
+    const latest = scanResult.value;
     if (latest && (latest.timestamp !== report?.timestamp || latest.project !== report?.project)) {
       report = latest;
       renderReport();
     }
-    $('connection').textContent = latest ? 'Report loaded' : report ? 'Showing last loaded report' : 'No scan available';
+    $('connection').textContent = latest ? 'Scan report loaded' : report ? 'Showing last loaded scan'
+      : scanResult.status === 'rejected' ? 'Scan report unavailable' : 'No scan available';
     $('connection').dataset.ready = String(Boolean(latest));
-  } catch {
-    $('connection').textContent = report ? 'Refresh failed · showing last report' : 'Report unavailable';
-    $('connection').dataset.ready = 'false';
+    const release = releaseResult.value;
+    const releaseFailed = releaseResult.status === 'rejected';
+    const version = release?.timestamp || (releaseFailed ? 'unavailable' : 'missing');
+    if (version !== releaseVersion) {
+      renderRelease(release, releaseFailed);
+      releaseVersion = version;
+    }
+    renderSystem(healthResult.value, release, releaseFailed);
   } finally {
     $('refresh').disabled = false;
     refreshing = false;
   }
-  await renderRelease();
 }
 $('refresh').addEventListener('click', refresh);
 $('search').addEventListener('input', renderRows);

@@ -36,9 +36,11 @@ def cli():
     release.add_argument('--checks', type=Path, required=True)
     repair = commands.add_parser('repair-demo', help='Update and verify real packages in a new sandbox')
     repair.add_argument('--output', type=Path, default=Path('data/auto-update'))
-    dashboard = commands.add_parser('dashboard', help='Serve reports locally')
+    dashboard = commands.add_parser('dashboard', help='Serve reports and service health locally')
     dashboard.add_argument('--report', type=Path, default=Path('data/latest.json'))
     dashboard.add_argument('--release-report', type=Path)
+    dashboard.add_argument('--release-store', type=Path, help='Read the live active release and its latest decision')
+    dashboard.add_argument('--health-url', help='Probe a local HTTP health endpoint')
     dashboard.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     try:
@@ -63,7 +65,8 @@ def cli():
             return 0 if result['status'] == 'promoted' else 1
         elif args.command == 'dashboard':
             from .dashboard import serve
-            serve(args.report, args.port, args.release_report)
+            serve(args.report, args.port, args.release_report,
+                  release_store=args.release_store, health_url=args.health_url)
         else:
             if args.command == 'watch' and args.interval < 60:
                 parser.error('--interval must be at least 60 seconds')
