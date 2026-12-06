@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-docker compose -f deploy/compose.yml stop agent
+docker compose --env-file .env -f deploy/compose.yml stop agent
 for name in gp-app-blue gp-app-green gp-test; do
     if owner=$(docker container inspect --format '{{ index .Config.Labels "com.guardpolicy.demo" }}' "$name" 2>/dev/null); then
         if [[ $owner == live-deploy ]]; then
@@ -10,7 +10,7 @@ for name in gp-app-blue gp-app-green gp-test; do
         fi
     fi
 done
-docker compose -f deploy/compose.yml down
+docker compose --env-file .env -f deploy/compose.yml down
 
 if [[ ${1:-} == --images ]]; then
     for ref in $(docker image ls --filter label=com.guardpolicy.demo=live-deploy --format '{{.Repository}}:{{.Tag}}'); do
