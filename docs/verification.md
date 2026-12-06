@@ -6,7 +6,7 @@ blocked the partial update, rolled back after an intentionally failed fixture he
 and promoted the clean candidate on a subsequent run. OSV advisories can change.
 
 The 11 automated tests cover all eight inventory adapters, CVSS parsing, feed failure,
-missing evidence, immutable policy inputs and release decisions. The original
+missing evidence and release decisions. The original
 Assignment 2 harness remains in its own folder. Chromium rendered the scan findings
 and the verified release decision using the local dashboard API.
 
