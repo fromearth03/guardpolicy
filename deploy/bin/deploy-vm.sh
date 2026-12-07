@@ -12,7 +12,13 @@ compose=(docker compose --project-name gp-demo --env-file .env -f deploy/compose
 "${compose[@]}" build agent
 "${compose[@]}" build dashboard
 "${compose[@]}" --profile smee stop smee
-"${compose[@]}" --profile tunnel up -d --no-build proxy agent tunnel dashboard
+if grep -q '^GP_PUBLIC_URL=https://' .env; then
+    # Public HTTPS name via the host Caddy: no tunnel, fixed webhook URL.
+    "${compose[@]}" --profile tunnel stop tunnel
+    "${compose[@]}" up -d --no-build proxy agent dashboard
+else
+    "${compose[@]}" --profile tunnel up -d --no-build proxy agent tunnel dashboard
+fi
 
 for ((attempt = 0; attempt < 90; attempt++)); do
     if curl -fsS --max-time 3 http://127.0.0.1:18080/health >/dev/null &&

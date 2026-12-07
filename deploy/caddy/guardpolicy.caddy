@@ -1,0 +1,19 @@
+# Site block appended to /etc/caddy/Caddyfile on the VM (shared Caddy; other sites untouched).
+# DNS: A guardpolicy.stellar-trace.tech -> VM IP (DNS only). Set GP_HOOK_SYNC=0 in .env once this is live.
+guardpolicy.stellar-trace.tech {
+	encode gzip
+	handle /webhook/github {
+		reverse_proxy 127.0.0.1:18766
+	}
+	handle_path /shop* {
+		reverse_proxy 127.0.0.1:18080
+	}
+	handle {
+		basic_auth {
+			guardpolicy {$GP_DASHBOARD_HASH}
+		}
+		reverse_proxy 127.0.0.1:8765 {
+			header_up Host 127.0.0.1:8765
+		}
+	}
+}
