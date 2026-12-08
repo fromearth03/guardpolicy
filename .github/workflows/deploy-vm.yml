@@ -1,7 +1,7 @@
 name: Deploy GuardPolicy VM
 on:
   push:
-    branches: [develop]
+    branches: [develop, feature/llm-repair]
   workflow_dispatch:
 permissions:
   contents: read
