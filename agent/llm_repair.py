@@ -30,6 +30,11 @@ SOURCE_SUFFIXES = {'.js', '.cjs', '.mjs', '.jsx', '.ts', '.tsx'}
 EXCLUDED = {'test', 'tests', '__tests__', 'spec', 'specs', '__mocks__', 'fixtures', 'coverage',
             'node_modules', 'deploy', 'dist', 'build', 'scripts', 'config'}
 NON_APP = re.compile(r'(^|[._-])(tests?|specs?|config|setup|lock)([._-]|$)', re.I)
+ANSI_ESCAPE = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])')
+TEST_TIMING = re.compile(r'[ \t]+\(\d+(?:\.\d+)?\s*ms\)$')
+TEST_DURATION = re.compile(r'\s*(?:[ℹ#]\s*)?duration_ms(?:\s*:\s*|\s+)\d+(?:\.\d+)?')
+TEMP_PATH = re.compile(r'(?<![\w/.-])(?:file://)?/(?:tmp|var/tmp|private/tmp|(?:private/)?var/folders)/'
+                       r'''[^\s:'"()<>,;]+''')
 NOTES_BEGIN = 'BEGIN UNTRUSTED RELEASE NOTES'
 NOTES_END = 'END UNTRUSTED RELEASE NOTES'
 
@@ -70,6 +75,13 @@ def bounded_text(text, limit):
     return text.encode('utf-8')[:limit].decode('utf-8', errors='ignore')
 
 
+def normalized_test_output(output):
+    """Remove per-run noise from npm test output for the cache key."""
+    output = TEMP_PATH.sub('<temp-path>', ANSI_ESCAPE.sub('', output))
+    lines = (line.rstrip() for line in output.splitlines())
+    return '\n'.join(TEST_TIMING.sub('', line) for line in lines if not TEST_DURATION.fullmatch(line)).rstrip()
+
+
 def setting_seconds(name, default, minimum):
     try:
         value = int(os.environ.get(name, default))
@@ -104,20 +116,30 @@ class GeminiRepairClient:
             self.cap = 0
 
     @property
+    def configured(self):
+        return bool(self._key and self.models)
+
+    @property
     def available(self):
-        return bool(self._key and self.models and not self.unavailable_reason)
+        return self.configured and self.unavailable_reason is None
 
     @property
     def unavailable_reason(self):
+        reason, _ = self.cooldown_status()
+        return reason
+
+    def cooldown_status(self):
+        """Return the current reason and any cool-down evidence for a skipped repair."""
         try:
             until = json.loads((self.state_dir / 'cooldown.json').read_text())['until']
             if until > time():
-                return 'Gemini cool-down until ' + datetime.fromtimestamp(until, timezone.utc).isoformat()
+                reason = 'Gemini cool-down until ' + datetime.fromtimestamp(until, timezone.utc).isoformat()
+                return reason, [{'outcome': 'cooldown', 'reason': reason}]
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, OverflowError):
-            return 'Gemini cool-down state is unreadable'
-        return None
+            return 'Gemini cool-down state is unreadable', []
+        return None, []
 
     @property
     def request_budget_seconds(self):
@@ -128,7 +150,7 @@ class GeminiRepairClient:
 
     def propose_patch(self, *, package, from_version, to_version, test_output, release_notes, source_files):
         self.attempts.clear()
-        if not self.available:
+        if not self.configured:
             return None
         try:
             base = urlsplit(self.base_url)
@@ -139,11 +161,15 @@ class GeminiRepairClient:
             evidence = {'package': package, 'from': from_version, 'to': to_version,
                         'test_output': test_output, 'source_files': source_files}
             serialized = json.dumps(evidence, sort_keys=True, ensure_ascii=False)
-            digest = sha256(serialized.encode('utf-8')).hexdigest()
+            cache_input = dict(evidence, test_output=normalized_test_output(test_output))
+            cache_json = json.dumps(cache_input, sort_keys=True, ensure_ascii=False)
+            digest = sha256(cache_json.encode('utf-8')).hexdigest()
             self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             with (self.state_dir / '.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                if self.unavailable_reason:
+                reason, skipped_attempts = self.cooldown_status()
+                if reason is not None:
+                    self.attempts.extend(skipped_attempts)
                     return None
                 return self._propose_locked(digest, source_files, serialized, release_notes)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
@@ -165,6 +191,7 @@ class GeminiRepairClient:
             state = json.loads(counter.read_text(encoding='utf-8')) if counter.exists() else {}
             attempts = state['attempts'] if state.get('date') == today else 0
             if attempts >= self.cap:
+                self.attempts.append({'outcome': 'daily_cap_reached'})
                 break
             if payload is None:
                 notes = release_notes() if callable(release_notes) else release_notes
@@ -179,7 +206,7 @@ class GeminiRepairClient:
             if patch is not None:
                 write_report(cache, {**patch, 'attempts': self.attempts})
                 return patch
-        if self.attempts and self.cooldown_minutes:
+        if payload is not None and self.cooldown_minutes:
             write_report(self.state_dir / 'cooldown.json', {'until': time() + self.cooldown_minutes * 60})
         return None
 

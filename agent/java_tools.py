@@ -105,7 +105,8 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
         npm_changes = [change for change in changes if change['ecosystem'] == 'npm']
         npm_changes.sort(key=lambda change: not change.get('major_upgrade', False))
         client = GeminiRepairClient(store / 'llm-repair') if npm_changes and review is None else None
-        llm_available = client is not None and client.available
+        unavailable_reason, skipped_attempts = client.cooldown_status() if client is not None else (None, [])
+        llm_available = client is not None and client.configured and unavailable_reason is None
         tests = preflight = activated = healthy = False
         try:
             ready = {'project': str(staged_scan), 'candidate': candidate,
@@ -113,7 +114,7 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                      'llm_available': llm_available}
             if client is not None:
                 ready.update(llm_request_budget_seconds=client.request_budget_seconds,
-                             llm_unavailable_reason=client.unavailable_reason)
+                             llm_unavailable_reason=unavailable_reason, llm_attempts=skipped_attempts)
             if review is not None:
                 if json.loads(review_path(store, baseline).read_text()) != review:
                     raise ValueError('Published review changed while resuming the release')

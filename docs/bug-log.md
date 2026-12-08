@@ -109,3 +109,28 @@
   failed run. Java budgets the configured requests and test time.
 - Regression. `GeminiRepairTest.test_attempt_evidence_records_each_outcome_without_response_text`
   and `GeminiRepairTest.test_all_failures_start_persistent_cooldown_and_retry_after_expiry`.
+
+## Variable npm test output defeated the Gemini repair cache
+
+- Symptom. On the VM on 2026-12-08, two cache files existed for the same
+  failure. Repeated scans spent all 20 daily Gemini requests on that failure.
+  A repair blocked by the daily cap or cool-down had an empty `llmAttempts`
+  list in the decision log.
+- Reproduction. Use a successful fake Gemini response, then submit the same
+  upgrade and application sources twice. Change only the npm output timings,
+  such as `(2.866064ms)` and `duration_ms 101.06853`. The second run made
+  another request. Exhaust the cap or retry during an active cool-down to
+  reproduce the empty attempt evidence.
+- Localization. The request client hashed the raw test output. The cap and
+  cool-down exits returned without attempt evidence. A cool-down already active
+  at session start also bypassed the repair operation entirely.
+- Root cause and fix. The cache key now uses the package, versions, allowlisted
+  sources and test output with timings, ANSI codes, absolute temp paths and
+  trailing whitespace normalized. The prompt and test evidence retain the raw
+  output. A blocked request records `daily_cap_reached` or `cooldown`, with the
+  UTC expiry in the cool-down reason. The release session also forwards active
+  cool-down evidence at startup.
+- Regression. `GeminiRepairTest.test_cache_reuses_failure_despite_volatile_test_output`,
+  `GeminiRepairTest.test_daily_cap_counts_failed_attempts_and_survives_restart`,
+  `GeminiRepairTest.test_all_failures_start_persistent_cooldown_and_retry_after_expiry`
+  and `LlmSessionTest.test_release_ready_includes_cooldown_attempt_when_repair_is_unavailable`.
