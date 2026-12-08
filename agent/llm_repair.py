@@ -95,7 +95,7 @@ class GeminiRepairClient:
 
     def __init__(self, state_dir, *, timeout=None):
         self.state_dir = Path(state_dir)
-        self.timeout = setting_seconds('GP_LLM_TIMEOUT', 60, 1) if timeout is None else timeout
+        self.timeout = setting_seconds('GP_LLM_TIMEOUT', 120, 1) if timeout is None else timeout
         self.cooldown_minutes = setting_seconds('GP_LLM_COOLDOWN_MINUTES', 30, 0)
         self.attempts = []
         try:

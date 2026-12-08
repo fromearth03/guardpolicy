@@ -59,7 +59,7 @@ class GeminiRepairTest(unittest.TestCase):
             self.assertTrue(client.available)
             result = self.propose(client, release_notes=notes)
             self.assertEqual(('gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash'), client.models)
-            self.assertEqual(60, client.timeout)
+            self.assertEqual(120, client.timeout)
             self.assertEqual('gemini-2.5-flash', result['model'])
             self.assertEqual(FILES, result['files'])
             self.assertEqual('Use the named export.', result['explanation'])

@@ -75,7 +75,7 @@ preview deployments off the `guardpolicy/llm-*` branches before human merge.
 |---|---|
 | `GP_GEMINI_KEY_FILE` | `/run/secrets/gemini-api-key`. An absent or empty file disables repair. The key goes only in the `x-goog-api-key` request header. |
 | `GP_LLM_MODELS` | `gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash`. Failed requests or invalid proposals advance to the next model within the budget. |
-| `GP_LLM_TIMEOUT` | 60 seconds per request. Java allows the configured model request budget, release-note lookups and test time. |
+| `GP_LLM_TIMEOUT` | 120 seconds per request. Thinking models can take over 90 seconds on the repair prompt. Java allows the configured model request budget, release-note lookups and test time. |
 | `GP_LLM_COOLDOWN_MINUTES` | 30 minutes after attempts yield no valid proposal. The release store persists the expiry and reports `llm_available=false` during the cool-down. Set to 0 to disable it. |
 | `GP_LLM_DAILY_CAP` | 20 HTTP attempts per UTC day, including failed and fallback attempts. |
 | `GP_GEMINI_BASE_URL` | Gemini HTTPS API origin. Local tests override it with a loopback fake. |
@@ -104,4 +104,4 @@ suites cover this workflow with fake endpoints and hooks. See the
 
 Lukas Fruntke and Jens Krinke's 2025 study explores LLM repairs for breaking
 dependency updates in Java. GuardPolicy applies the test-feedback idea to the npm
-demo and requires human review. [Automatically Fixing Dependency Breaking Changes](papers/Fruntke-Krinke-2025-Automatically-Fixing-Dependency-Breaking-Changes.pdf)
+demo and requires human review. [Automatically Fixing Dependency Breaking Changes](https://doi.org/10.1145/3729366)
