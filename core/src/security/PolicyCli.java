@@ -15,6 +15,9 @@ public final class PolicyCli {
      * Evaluates a batch of complete policy events against the supplied policy file.
      * @param args one policy path
      * @throws IOException if an input cannot be read
+     * @throws IllegalArgumentException for invalid arguments, policy or telemetry
+     * Precondition: stdin contains a JSON array of complete policy events.
+     * Postcondition: stdout contains their JSON results in array order on success.
      */
     public static void main(String[] args) throws IOException {
         if (args.length != 1) throw new IllegalArgumentException("Expected one policy path");

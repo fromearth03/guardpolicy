@@ -157,7 +157,7 @@ class Feeds:
                     probability=float(row['epss'])
                     if not math.isfinite(probability) or not 0<=probability<=1:raise FeedError('Invalid EPSS probability')
                     epss_results[row['cve']]=(probability,row.get('date'))
-            except (FeedError,KeyError,ValueError) as error:enrichment_errors.append(str(error))
+            except (FeedError,KeyError,TypeError,ValueError) as error:enrichment_errors.append(str(error))
         for finding in findings:
             if finding['cve'] in epss_results:
                 finding['epss'],finding['epss_date']=epss_results[finding['cve']]

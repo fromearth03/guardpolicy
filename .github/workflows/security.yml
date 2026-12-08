@@ -26,6 +26,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: bash scripts/build-core.sh
+      - run: bash scripts/test-core.sh
       - run: python -m unittest discover -s tests -v
       - name: Scan verification inventory
         run: python -m agent scan fixtures/candidate --gate

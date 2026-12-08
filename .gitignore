@@ -8,6 +8,10 @@ training/artifacts/
 training/data/
 training/models/
 training/.venv/
+/linevul/models/
 *.log
 *.key
 *.pem
+/deploy/.local/
+/secrets/
+/state/

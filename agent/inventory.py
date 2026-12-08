@@ -182,8 +182,20 @@ PURL_ECOSYSTEMS = {'npm': 'npm', 'pypi': 'PyPI', 'golang': 'Go', 'cargo': 'crate
     'maven': 'Maven', 'nuget': 'NuGet', 'composer': 'Packagist', 'gem': 'RubyGems'}
 
 
-def _sbom(path, emit, warn):
+def _purl_dependency(purl):
     from urllib.parse import unquote
+    match = re.match(r'^pkg:([^/]+)/(.+)@([^?#]+)', purl)
+    if match and match[1] in PURL_ECOSYSTEMS:
+        name = unquote(match[2])
+        if match[1] == 'maven':
+            name = name.replace('/', ':', 1)
+        elif match[1] == 'pypi':
+            name = re.sub(r'[-_.]+', '-', name).lower()
+        return PURL_ECOSYSTEMS[match[1]], name, unquote(match[3])
+    return None
+
+
+def _sbom(path, emit, warn):
     data = json.loads(_text(path))
     if data.get('bomFormat') != 'CycloneDX':
         raise ValueError('Expected a CycloneDX JSON SBOM')
@@ -191,13 +203,9 @@ def _sbom(path, emit, warn):
         if depth > 128:
             raise ValueError('SBOM nesting exceeds limit')
         for item in components:
-            purl = item.get('purl', '')
-            match = re.match(r'^pkg:([^/]+)/(.+)@([^?#]+)', purl)
-            if match and match[1] in PURL_ECOSYSTEMS:
-                name = unquote(match[2])
-                if match[1] == 'maven':
-                    name = name.replace('/', ':', 1)
-                emit(PURL_ECOSYSTEMS[match[1]], name, unquote(match[3]), None)
+            dependency = _purl_dependency(item.get('purl', ''))
+            if dependency:
+                emit(*dependency, None)
             elif item.get('type') == 'library':
                 warn(f'Unsupported or missing package URL: {item.get("name", "unknown")}')
             walk(item.get('components', []), depth+1)

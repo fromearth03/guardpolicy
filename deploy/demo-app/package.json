@@ -1,0 +1,12 @@
+{
+  "name": "guardpolicy-demo-shop",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.cjs",
+    "test": "node app.test.cjs"
+  },
+  "dependencies": {
+    "lodash": "4.17.20"
+  }
+}

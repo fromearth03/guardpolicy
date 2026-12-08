@@ -147,6 +147,23 @@ def repair_sandbox(store, baseline, baseline_scan, name=None):
 
 
 def _repair(store, baseline, baseline_scan, name):
+    changes = _stage(baseline, baseline_scan, name)
+    return promote(store, name, store / 'checks.json', inventory_subdir='scan', expected_active=baseline,
+                   test_timeout=300, update_evidence={'scope': 'Automatic sandbox updates', 'changes': changes})
+
+
+def stage_sandbox(store, expected_release, baseline_scan):
+    """Prepare a sandbox candidate for an external controller without activating it."""
+    with (store / '.update.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        baseline = active_sandbox(store)
+        if baseline.name != expected_release:
+            raise ValueError('Active release changed before preparing the update')
+        name = 'candidate-' + uuid4().hex[:12]
+        return {'candidate': name, 'changes': _stage(baseline, baseline_scan, name)}
+
+
+def _stage(baseline, baseline_scan, name):
     changes = plan_updates(baseline_scan, direct_dependencies(baseline),
                            lambda ecosystem, package: available_versions(baseline, ecosystem, package))
     if not changes:
@@ -167,8 +184,7 @@ def _repair(store, baseline, baseline_scan, name):
         package = ecosystem, package_name(ecosystem, item['package'])
         if (*package, version_key(item['to'])) not in versions or (*package, version_key(item['from'])) in versions:
             raise ValueError(f'The resolved inventory did not confirm the update for {package[1]}')
-    return promote(store, name, store / 'checks.json', inventory_subdir='scan', expected_active=baseline,
-                   test_timeout=300, update_evidence={'scope': 'Automatic sandbox updates', 'changes': changes})
+    return changes
 
 
 def repair_demo(output: Path):

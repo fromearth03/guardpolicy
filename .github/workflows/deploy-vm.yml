@@ -1,0 +1,42 @@
+name: Deploy GuardPolicy VM
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: guardpolicy-demo-vm
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package deployment kit
+        run: bash deploy/bin/package-kit.sh "$RUNNER_TEMP/guardpolicy-demo.tgz"
+      - name: Install and verify on the VM
+        shell: bash
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${VM_HOST:?Set VM_HOST}" "${VM_USER:?Set VM_USER}"
+          : "${VM_SSH_KEY:?Set VM_SSH_KEY}" "${VM_KNOWN_HOSTS:?Set VM_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/gp-ssh-XXXXXXXX")
+          printf '%s\n' "$VM_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VM_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh_options=(-i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=10)
+          target="$VM_USER@$VM_HOST"
+          ssh "${ssh_options[@]}" -- "$target" 'mkdir -p "$HOME/guardpolicy-demo"'
+          scp "${ssh_options[@]}" -- "$RUNNER_TEMP/guardpolicy-demo.tgz" "$target:guardpolicy-demo/"
+          ssh "${ssh_options[@]}" -T -- "$target" 'bash -s' < deploy/bin/deploy-vm.sh

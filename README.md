@@ -6,17 +6,28 @@ and FIRST EPSS risk scores. The dashboard also accepts C/C++ source-review resul
 
 ## Run locally
 
-Requirements: Python 3.11+, Java 17+, Bash, and internet access for live feeds. No API keys.
+Use Python 3.11+, Java 21, and Bash. Live feeds require internet access and no API keys.
 
 ```bash
 bash scripts/build-core.sh
+bash scripts/test-core.sh
 python3 -m unittest discover -s tests -v
+java -ea -cp 'core/build/classes:core/lib/*' security.AgentMain run --project fixtures/multi-ecosystem --once
 python3 -m agent scan fixtures/multi-ecosystem
 python3 -m agent dashboard
 ```
 
-Open http://127.0.0.1:8765. To scan every five minutes, run
-`python3 -m agent watch /path/to/project`. For CI, use `scan /path/to/project --gate`.
+Run the Java command from the repository root. Omit `--once` to watch continuously
+and repeat `--project` to assign one worker per project. The default scan interval
+is five minutes. Override it with `--interval-seconds N`. Each run writes a new
+`data/agent-events-*.json` file. Use `--log FILE` to select an unused path or
+`--policy FILE` to select a policy. Rules with errors are skipped and their
+diagnostics appear in the log. Sandbox remediation waits for a valid policy.
+A one-shot run exits with status 1 for an incomplete scan, failed or blocked
+remediation, a rollback, or policy diagnostics.
+
+Open http://127.0.0.1:8765 to view the Python scan report. For CI, use
+`python3 -m agent scan /path/to/project --gate`.
 The dashboard has separate Overview, Advisory Findings, Maintenance, and Source Review pages.
 Overview refreshes every 30 seconds. With `--release-store /path/to/store` it reads the active
 release pointer and the latest decision. With `--health-url http://127.0.0.1:8080/health` it probes
@@ -42,6 +53,8 @@ Use a build-resolved CycloneDX JSON SBOM with package URLs for transitive depend
 environment-specific packages, and dependencies whose versions are managed externally.
 Coverage notices fail the CI gate. A candidate rescan verifies the full staged inventory
 before promotion.
+For root-to-package paths in the Java log, include `metadata.component.bom-ref`,
+component `bom-ref` values, and explicit `dependencies` edges in the SBOM.
 
 ## Scan as soon as a Dependabot alert arrives
 
@@ -49,25 +62,26 @@ Run the webhook listener with a repository and its local project path. Put the s
 secret in the process environment as `GUARDPOLICY_WEBHOOK_SECRET` (at least 32 bytes).
 
 ```bash
-python3 -m agent listen owner/application /path/to/project
+java -ea -cp 'core/build/classes:core/lib/*' security.AgentMain run \
+  --project /path/to/project --webhook owner/application /path/to/project
 ```
 
 Configure the repository's Dependabot alerts and send its `dependabot_alert` webhook to
 `/webhook/github` through your public HTTPS reverse proxy. Forward that path to the
 listener at `127.0.0.1:8766`. Configure GitHub with the same secret. The listener accepts
-new or reopened alerts, verifies the GitHub signature, and starts work on the persisted
-delivery immediately. The local path is set at startup. A delivery cannot select a target.
+new or reopened alerts, verifies the GitHub signature, and immediately queues work
+for the repository's configured project. Repeat `--webhook OWNER/REPO DIR` to map
+more repositories to watched projects. Java deduplicates recent deliveries in memory.
 GuardPolicy checks the package version against OSV and matches the alert's GHSA or CVE.
-Run `watch` separately as the fallback for missed alerts and advisories from other feeds.
-The dashboard's Maintenance page displays the latest delivery and its outcome.
+Scheduled scans in the same Java process cover missed alerts and advisories from
+other feeds. The Python `listen` command remains available for durable SQLite
+delivery tracking and the dashboard's latest-alert report.
 
 For automatic sandbox updates, first use `python3 -m agent repair-demo --prepare-only`.
-Pass the resulting `release_store` path to `listen` instead of a project path and use
-`--sandbox` and a dedicated `--queue` path. Start the dashboard with `--release-store`
-set to the same store. The sandbox uses the same tests, rescan, promotion and rollback
-checks as `repair-demo`. `python3 -m agent watch /path/to/store --sandbox` also applies that
-flow when a scheduled check discovers a match. A project-directory listener scans and
-logs evidence for review.
+Pass the resulting `release_store` path as `--project` and add `--sandbox`.
+If you use a webhook, map its repository to that same store. The Java worker stages
+updates through the Python updater, evaluates test and rescan evidence, and promotes
+or rolls back under the release-store lock. The Java decision log records the outcome.
 
 [Dependabot webhook event](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert) ·
 [Webhook signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
@@ -75,7 +89,7 @@ logs evidence for review.
 ## Update and rollback
 
 The full repair demo requires Python with pip and venv, Node.js with npm, Go, Rust
-with Cargo, Java 17+ with Maven, .NET SDK 9, PHP with Composer 2.9+, and Ruby with Bundler.
+with Cargo, Java 21 with Maven, .NET SDK 9, PHP with Composer 2.9+, and Ruby with Bundler.
 Run the automatic repair in a fresh sandbox:
 
 ```bash
@@ -125,14 +139,17 @@ with `dashboard --release-report RELEASE_STORE/release-result.json`. Hook comman
 The application deployment service must consume the pointer or provide its restart
 and readiness logic as a hook.
 
-[Architecture](docs/architecture.md) · [Verification results](docs/verification.md)
+[Architecture](docs/architecture.md) · [Verification results](docs/verification.md) · [Bug log](docs/bug-log.md)
+
+For the Docker blue/green demo with webhook-triggered repair, see the [live deployment kit](deploy/README.md).
 
 ## Research
 
-The [C/C++ training instructions](training/README.md) describe the lightweight
-experiment based on the [LineVul paper and replication package](https://github.com/awsm-research/LineVul).
-Attach predictor output with `scan PROJECT --source-report REPORT`. Model scores
-and line hints appear under Source review for human verification.
+Use the [LineVul CPU setup](docs/linevul.md) to score a C/C++ project with the
+authors' fine-tuned model. Run `python3 -m agent review-scan PROJECT --out REPORT`
+and attach the result with `python3 -m agent scan PROJECT --source-report REPORT`.
+Model scores and line hints appear under Source review for human verification.
+The [baseline experiment](training/README.md) remains available.
 
 [OSV API](https://google.github.io/osv.dev/api/) ·
 [FIRST EPSS research](https://www.first.org/epss/research) ·

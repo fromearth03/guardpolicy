@@ -1,0 +1,15 @@
+{
+  "checkpoint": {
+    "filename": "12heads_linevul_model.bin",
+    "trained_on": "Big-Vul",
+    "replication_readme": "https://github.com/awsm-research/LineVul/blob/9401ec6e60b762a9308645961268203244bee048/README.md#how-to-replicate-rq1",
+    "published_url": "https://drive.google.com/uc?id=1oodyQqRb9jEcvLMVVKILmu8qHyNwd-zH",
+    "download_url": "https://drive.usercontent.google.com/download?id=1oodyQqRb9jEcvLMVVKILmu8qHyNwd-zH&export=download&confirm=t",
+    "size_bytes": 997349337,
+    "sha256": "1b18ff8e75af787520a00139bd86e70d02eb448c716290ee7b2cb20bda61a67b"
+  },
+  "codebert": {
+    "repository": "https://huggingface.co/microsoft/codebert-base",
+    "revision": "3b0952feddeffad0063f274080e3c23d75e7eb39"
+  }
+}

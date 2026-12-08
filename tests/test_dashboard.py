@@ -1,10 +1,12 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 
-from agent.dashboard import health_endpoint, live_status
+from agent.dashboard import agent_events, health_endpoint, live_status, source_review
 
 
 class DashboardHealthTest(unittest.TestCase):
@@ -53,3 +55,48 @@ class DashboardHealthTest(unittest.TestCase):
             active.unlink()
             active.symlink_to(store)
             self.assertEqual(live_status(None, store)['release']['state'], 'unavailable')
+
+
+class DashboardEvidenceTest(unittest.TestCase):
+    def test_default_decision_log_tracks_latest_run_and_accepts_explicit_override(self):
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            self.assertIsNone(agent_events(data, None))
+            first = data / 'agent-events-first.json'
+            second = data / 'agent-events-second.json'
+            first.write_text('[{"project": "first", "source": "SCHEDULE"}]')
+            os.utime(first, (0, 0))
+            second.write_text('[]')
+            self.assertEqual(agent_events(data, None), [])
+            self.assertEqual(agent_events(data, first), [{'project': 'first', 'source': 'SCHEDULE'}])
+            second.write_text('{"events": []}')
+            with self.assertRaises(ValueError):
+                agent_events(data, None)
+
+    def test_source_review_supports_attachments_and_only_reads_source_inside_the_root(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            root = folder / 'project'
+            root.mkdir()
+            source = root / 'sample.c'
+            source.write_text('int sample(void) {\n    return 0;\n}\n')
+            outside = folder / 'outside.c'
+            outside.write_text('outside the project\n')
+            (root / 'link.c').symlink_to(outside)
+            scan = folder / 'scan.json'
+            attached = {'language': 'c-cpp', 'model': 'linevul', 'findings': []}
+            scan.write_text(json.dumps({'source_review': attached}))
+            self.assertEqual(source_review(scan, None, None), attached)
+
+            raw = folder / 'review.json'
+            raw.write_text(json.dumps({**attached, 'functions': [
+                {'file': name, 'start': 1, 'end': 3, 'probability': .75,
+                 'suspicious_lines': [{'line': 2, 'score': 4}, {'line': 1, 'score': 2}]}
+                for name in ('sample.c', 'link.c', '../outside.c', str(outside))
+            ]}))
+            review = source_review(scan, raw, root)
+            valid, *invalid = review['functions']
+            self.assertEqual(valid['name'], 'sample')
+            self.assertEqual(valid['suspicious_lines'][0]['text'], '    return 0;')
+            for function in invalid:
+                self.assertNotIn('text', function['suspicious_lines'][1])

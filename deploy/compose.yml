@@ -1,0 +1,91 @@
+name: gp-demo
+services:
+  proxy:
+    image: nginx:1.28-alpine
+    container_name: gp-proxy
+    restart: unless-stopped
+    mem_limit: 16m
+    memswap_limit: 16m
+    pids_limit: 32
+    ports:
+      - '127.0.0.1:18080:8080'
+      - '127.0.0.1:8765:8767'
+    volumes:
+      - ./proxy.conf:/etc/nginx/nginx.conf:ro
+      - ${GP_ROOT:?Set GP_ROOT to the absolute deployment directory}/state/proxy:/etc/nginx/gp:ro
+    networks: [demo]
+  agent:
+    build:
+      context: ..
+      dockerfile: deploy/agent.Dockerfile
+    image: gp-agent:local
+    container_name: gp-agent
+    init: true
+    restart: unless-stopped
+    mem_limit: 176m
+    memswap_limit: 176m
+    pids_limit: 128
+    stop_grace_period: 35s
+    depends_on: [proxy]
+    ports: ['127.0.0.1:18766:8766']
+    environment:
+      GP_REPO: ${GP_REPO:?Set GP_REPO to owner/repository}
+      GP_HOST_STATE: ${GP_ROOT}/state
+      GP_SCAN_INTERVAL: ${GP_SCAN_INTERVAL:-300}
+      GP_DELAY_FIRST_SCAN: ${GP_DELAY_FIRST_SCAN:-1}
+      GP_AUTO_MERGE: ${GP_AUTO_MERGE:-1}
+      GP_HOOK_SYNC: ${GP_HOOK_SYNC:-1}
+      GP_WEBHOOK_ID: ${GP_WEBHOOK_ID:-}
+      TINI_KILL_PROCESS_GROUP: '1'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${GP_ROOT}/state:/state
+      - ${GP_ROOT}/secrets/webhook-secret:/run/secrets/webhook-secret:ro
+      - type: bind
+        source: ${GP_ROOT}/secrets/github-token
+        target: /run/secrets/github-token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [demo]
+  smee:
+    build: ./smee
+    image: gp-smee:local
+    container_name: gp-smee
+    profiles: [smee]
+    restart: unless-stopped
+    mem_limit: 56m
+    memswap_limit: 56m
+    pids_limit: 32
+    depends_on: [agent]
+    command: ['--url', '${SMEE_URL:-}', '--target', 'http://gp-agent:8766/webhook/github']
+    networks: [demo]
+  tunnel:
+    # Cloudflare quick tunnel: forwards GitHub's original bytes, so the HMAC signature still verifies.
+    image: cloudflare/cloudflared:2025.11.1
+    container_name: gp-tunnel
+    profiles: [tunnel]
+    restart: unless-stopped
+    mem_limit: 60m
+    memswap_limit: 60m
+    pids_limit: 64
+    depends_on: [agent]
+    command: ['tunnel', '--no-autoupdate', '--metrics', '0.0.0.0:2000', '--url', 'http://gp-agent:8766']
+    networks: [demo]
+  dashboard:
+    build:
+      context: ..
+      dockerfile: deploy/dashboard.Dockerfile
+    image: gp-dashboard:local
+    container_name: gp-dashboard
+    restart: unless-stopped
+    mem_limit: 24m
+    memswap_limit: 24m
+    pids_limit: 32
+    network_mode: 'service:proxy'
+    command: ['--port', '8765', '--report', '/state/releases/active/scan-report.json', '--release-store', '/state/releases', '--health-url', 'http://127.0.0.1:8080/health']
+    volumes:
+      - ${GP_ROOT}/state:/state:ro
+networks:
+  demo:
+    name: gp-demo-net

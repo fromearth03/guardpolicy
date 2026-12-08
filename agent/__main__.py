@@ -26,9 +26,17 @@ def cli():
         command.add_argument('--source-report', type=Path, help='Attach a local source-review result')
         if name == 'scan':
             command.add_argument('--gate', action='store_true', help='Fail on findings or incomplete inventory')
+            command.add_argument('--raw-json', action='store_true', help='Emit scanner evidence for the Java agent')
+            command.add_argument('--sandbox', action='store_true', help='Scan the active sandbox with --raw-json')
+            command.add_argument('--publish-live-report', action='store_true', help=argparse.SUPPRESS)
         else:
             command.add_argument('--interval', type=int, default=300)
             command.add_argument('--sandbox', action='store_true', help='Check and update a configured demo release store')
+    review_scan = commands.add_parser('review-scan', help='Score C/C++ source with LineVul on CPU')
+    review_scan.add_argument('project', type=Path)
+    review_scan.add_argument('--out', type=Path, required=True)
+    review_scan.add_argument('--spans', type=Path)
+    review_scan.add_argument('--top-k', type=int, default=5)
     verify = commands.add_parser('verify', help='Gate a tested candidate against the baseline scan')
     verify.add_argument('baseline', type=Path)
     verify.add_argument('candidate', type=Path)
@@ -41,6 +49,14 @@ def cli():
     repair = commands.add_parser('repair-demo', help='Update and verify real packages in a new sandbox')
     repair.add_argument('--output', type=Path, default=Path('data/auto-update'))
     repair.add_argument('--prepare-only', action='store_true', help='Create a baseline for a webhook-triggered demo')
+    stage = commands.add_parser('stage-update', help='Prepare a sandbox candidate without activating it')
+    stage.add_argument('store', type=Path)
+    stage.add_argument('baseline')
+    session = commands.add_parser('release-session', help='Run locked release operations for the Java agent')
+    session.add_argument('store', type=Path)
+    session.add_argument('candidate')
+    session.add_argument('baseline')
+    session.add_argument('--external-checks', action='store_true', help=argparse.SUPPRESS)
     listener = commands.add_parser('listen', help='Receive Dependabot webhooks for one configured repository')
     listener.add_argument('repository', help='GitHub owner/repository')
     listener.add_argument('target', type=Path, help='Project directory, or release store with --sandbox')
@@ -58,7 +74,10 @@ def cli():
     dashboard.add_argument('--port', type=int, default=8765)
     args = parser.parse_args()
     try:
-        if args.command == 'inventory':
+        if args.command == 'review-scan':
+            from .review import run_linevul
+            return run_linevul(args.project, args.out, args.spans, args.top_k)
+        elif args.command == 'inventory':
             print(json.dumps(collect(args.project).json(), indent=2))
         elif args.command == 'verify':
             result = check_candidate(
@@ -80,6 +99,19 @@ def cli():
             store, result = repair_demo(args.output)
             print(json.dumps({'release_store': str(store), **result}, indent=2))
             return 0 if result['status'] == 'promoted' else 1
+        elif args.command == 'stage-update':
+            from .sandbox_update import stage_sandbox
+            print(json.dumps(stage_sandbox(args.store, args.baseline, json.load(sys.stdin))))
+        elif args.command == 'release-session':
+            from .java_tools import release_session
+            release_session(args.store, args.candidate, args.baseline, external_checks=args.external_checks)
+        elif args.command == 'scan' and args.raw_json:
+            from .java_tools import raw_scan
+            result = raw_scan(args.project, args.sandbox, publish_live_report=args.publish_live_report)
+            print(json.dumps(result, allow_nan=False))
+            return 1 if args.gate and result['status'] != 'clean' else 0
+        elif args.command == 'scan' and args.sandbox:
+            parser.error('scan --sandbox requires --raw-json')
         elif args.command == 'listen':
             from .webhook import process_alert, receive
             secret = os.environ.pop('GUARDPOLICY_WEBHOOK_SECRET', '')

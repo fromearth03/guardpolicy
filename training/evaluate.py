@@ -11,12 +11,6 @@ from pathlib import Path
 import re
 import sys
 
-import numpy as np
-
-from sklearn.feature_extraction.text import CountVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_fscore_support
-
 
 def records(path, stream):
     if path.suffix == '.jsonl':
@@ -47,6 +41,11 @@ def independent(path, seen):
 
 
 def main():
+    import numpy as np
+    from sklearn.feature_extraction.text import CountVectorizer
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import average_precision_score, confusion_matrix, precision_recall_fscore_support
+
     parser = argparse.ArgumentParser()
     parser.add_argument('--train', type=Path, required=True)
     parser.add_argument('--validation', type=Path)
