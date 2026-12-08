@@ -577,3 +577,16 @@ th { background: rgb(17 22 32 / 96%); }
 .finding-details-body { border-left: 0; padding-left: 0; }
 .code-line { border-left: 0; }
 .top-meta div + div { border-left: 0; }
+
+/* Live indicator: signal dot with a slow ping, no pill */
+.live { position: relative; min-width: 0; gap: 9px; padding: 4px 2px 4px 0; border-radius: 0; background: none !important;
+  color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .16em; text-transform: uppercase; }
+.live::before { width: 8px; height: 8px; background: var(--muted); box-shadow: 0 0 0 3px rgb(255 255 255 / 6%); }
+.live::after { content: ""; position: absolute; left: 0; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%; opacity: 0; }
+.live[data-tone="good"] { color: var(--text); }
+.live[data-tone="good"]::before { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.live[data-tone="good"]::after { border: 1px solid var(--accent); animation: live-ping 2.4s cubic-bezier(.2, .6, .3, 1) infinite; }
+.live[data-tone="warn"] { color: var(--warn); }
+.live[data-tone="warn"]::before { background: var(--warn); box-shadow: none; }
+@keyframes live-ping { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(3.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .live::after { animation: none !important; } }
