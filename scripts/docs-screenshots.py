@@ -103,6 +103,30 @@ class DevTools:
             width: percent(right - left, innerWidth), height: percent(bottom - top, innerHeight)}}];
         }})''')
 
+    def freeze_background(self):
+        self.evaluate('''(async () => {
+          const video = document.getElementById('space-video');
+          function waitFor(event) {
+            return new Promise((resolve, reject) => {
+              const controller = new AbortController();
+              const timeout = setTimeout(() => {
+                controller.abort();
+                reject(new Error(`Background video did not fire ${event}`));
+              }, 8000);
+              video.addEventListener(event, () => {
+                clearTimeout(timeout);
+                resolve();
+              }, {once: true, signal: controller.signal});
+            });
+          }
+          if (!video.classList.contains('is-ready')) await waitFor('playing');
+          video.pause();
+          const seeked = waitFor('seeked');
+          video.currentTime = 4;
+          await seeked;
+          await Promise.all(video.getAnimations().map(animation => animation.finished));
+        })()''')
+
     def screenshot(self):
         for quality in (82, 70, 55, 40):
             response = self.call('Page.captureScreenshot', format='jpeg', quality=quality, fromSurface=True)
@@ -131,10 +155,11 @@ def capture(chrome, base):
                 devtools.call('Emulation.setDeviceMetricsOverride', width=WIDTH, height=HEIGHT,
                               deviceScaleFactor=1, mobile=False)
                 devtools.call('Emulation.setEmulatedMedia',
-                              features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+                              features=[{'name': 'prefers-reduced-motion', 'value': 'no-preference'}])
                 OUTPUT.mkdir(parents=True, exist_ok=True)
                 for name, (page, ids) in SHOTS.items():
                     devtools.navigate(f'{base}/#{page}')
+                    devtools.freeze_background()
                     labels = devtools.labels(page, ids)
                     if not labels:
                         raise ValueError(f'No visible labels for {name}')

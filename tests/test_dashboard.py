@@ -109,9 +109,13 @@ class DashboardRoutesTest(unittest.TestCase):
     routes = {
         '/docs': 'text/html',
         '/explain.js': 'text/javascript',
+        '/background.js': 'text/javascript',
         '/assets/sgra-icon-64.png': 'image/png',
         '/assets/sgra-icon-180.png': 'image/png',
         '/assets/favicon.ico': 'image/x-icon',
+        '/assets/sgra-blackhole.webm': 'video/webm',
+        '/assets/sgra-blackhole.mp4': 'video/mp4',
+        '/assets/sgra-blackhole-poster.jpg': 'image/jpeg',
         '/assets/docs/overview.jpg': 'image/jpeg',
         '/assets/docs/overview.json': 'application/json',
         '/assets/docs/findings.jpg': 'image/jpeg',
@@ -142,10 +146,15 @@ class DashboardRoutesTest(unittest.TestCase):
         cls.addClassCleanup(worker.join, 5)
         cls.addClassCleanup(cls.server.shutdown)
 
-    def fetch(self, path, host=None):
+    video_routes = ('/assets/sgra-blackhole.webm', '/assets/sgra-blackhole.mp4')
+
+    def fetch(self, path, host=None, headers=None):
         connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        headers = dict(headers or {})
+        if host is not None:
+            headers['Host'] = host
         try:
-            connection.request('GET', path, headers={'Host': host} if host else {})
+            connection.request('GET', path, headers=headers)
             with connection.getresponse() as response:
                 return response.status, response.headers, response.read()
         finally:
@@ -158,6 +167,50 @@ class DashboardRoutesTest(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(headers.get_content_type(), content_type)
                 self.assertTrue(body)
+
+    def test_video_byte_ranges_match_the_full_response(self):
+        for route in self.video_routes:
+            with self.subTest(route=route):
+                status, headers, full = self.fetch(route)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers['Accept-Ranges'], 'bytes')
+                size = len(full)
+                for request, start, end in (
+                    ('bytes=32-63', 32, 63),
+                    (f'bytes={size - 32}-', size - 32, size - 1),
+                    ('bytes=-32', size - 32, size - 1),
+                    (f'bytes={size - 32}-{size}', size - 32, size - 1),
+                ):
+                    with self.subTest(request=request):
+                        status, headers, body = self.fetch(route, headers={'Range': request})
+                        self.assertEqual(status, 206)
+                        self.assertEqual(headers['Accept-Ranges'], 'bytes')
+                        self.assertEqual(headers['Content-Range'], f'bytes {start}-{end}/{size}')
+                        self.assertEqual(headers['Content-Length'], str(end - start + 1))
+                        self.assertEqual(headers.get_content_type(), self.routes[route])
+                        self.assertIn("default-src 'self'", headers['Content-Security-Policy'])
+                        self.assertEqual(body, full[start:end + 1])
+
+    def test_video_invalid_byte_ranges_return_416(self):
+        for route in self.video_routes:
+            status, _, full = self.fetch(route)
+            self.assertEqual(status, 200)
+            for request in (f'bytes={len(full)}-', 'bytes=63-32', 'bytes=-0', 'bytes=bad'):
+                with self.subTest(route=route, request=request):
+                    status, headers, body = self.fetch(route, headers={'Range': request})
+                    self.assertEqual(status, 416)
+                    self.assertEqual(headers['Accept-Ranges'], 'bytes')
+                    self.assertEqual(headers['Content-Range'], f'bytes */{len(full)}')
+                    self.assertIn("default-src 'self'", headers['Content-Security-Policy'])
+                    self.assertEqual(body, b'')
+
+    def test_save_data_header_sets_poster_only_on_both_pages(self):
+        for route in ('/', '/docs'):
+            with self.subTest(route=route):
+                status, _, body = self.fetch(route, headers={'Save-Data': 'on'})
+                self.assertEqual(status, 200)
+                self.assertIn(b'data-save-data="on"', body)
+                self.assertNotIn(b'data-save-data="on"', self.fetch(route)[2])
 
     def test_traversal_and_unknown_paths_return_404(self):
         for route in ('/assets/../agent/dashboard.py', '/assets/%2e%2e/README.md',

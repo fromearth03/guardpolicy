@@ -7,9 +7,18 @@
   <link rel="icon" href="/assets/favicon.ico" type="image/x-icon">
   <link rel="apple-touch-icon" href="/assets/sgra-icon-180.png">
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/background.js"></script>
   <script defer src="/explain.js"></script>
 </head>
 <body class="docs-page">
+  <div class="space-background" aria-hidden="true">
+    <video id="space-video" muted autoplay loop playsinline preload="metadata"
+           poster="/assets/sgra-blackhole-poster.jpg" aria-hidden="true" data-save-data="off"></video>
+    <template id="space-video-sources">
+      <source src="/assets/sgra-blackhole.webm" type="video/webm">
+      <source src="/assets/sgra-blackhole.mp4" type="video/mp4">
+    </template>
+  </div>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
     <div class="site-bar">
@@ -134,5 +143,8 @@
       </section>
     </div>
   </main>
+  <footer class="site-footer">
+    <a href="https://svs.gsfc.nasa.gov/13326" data-explain="nasa-credit">Black hole visualization: NASA's Goddard Space Flight Center / Jeremy Schnittman</a>
+  </footer>
 </body>
 </html>
