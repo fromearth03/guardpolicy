@@ -208,6 +208,9 @@ def serve(report: Path, port: int, release: Path | None = None, *,
     }
 
     class Handler(BaseHTTPRequestHandler):
+        # Idle or slow clients release their thread instead of exhausting the container's pid limit.
+        timeout = 20
+
         def do_GET(self):
             hosts = self.headers.get_all('Host', [])
             if len(hosts) != 1 or not LOCAL_HOST.fullmatch(hosts[0]):
