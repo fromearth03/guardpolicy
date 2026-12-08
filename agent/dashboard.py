@@ -1,6 +1,6 @@
 """Serve scan and release evidence and monitor an explicitly configured local service."""
 from datetime import datetime, timezone
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
@@ -11,6 +11,7 @@ from stat import S_ISREG
 from time import monotonic
 from urllib.parse import urlsplit
 
+from .admin_http import RequestError, read_body, request_length, response
 from .review import SUPPORTED
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
@@ -21,6 +22,8 @@ FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 </svg>'''
 STATIC = {
     '/': (WEB / 'index.html', 'text/html; charset=utf-8'),
+    '/admin': (WEB / 'admin.html', 'text/html; charset=utf-8'),
+    '/admin.js': (WEB / 'admin.js', 'text/javascript; charset=utf-8'),
     '/docs': (WEB / 'docs.html', 'text/html; charset=utf-8'),
     '/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
     '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
@@ -41,6 +44,54 @@ STATIC = {
     '/favicon.svg': (None, 'image/svg+xml'),
 }
 LOCAL_HOST = re.compile(r'(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?', re.IGNORECASE)
+DEFAULT_ADMIN_UPSTREAM = 'http://gp-agent:8766'
+
+
+def admin_endpoint(url):
+    endpoint = urlsplit(url)
+    if (endpoint.scheme not in ('http', 'https') or not endpoint.hostname or endpoint.port == 0
+            or endpoint.username is not None or endpoint.password is not None
+            or endpoint.path not in ('', '/') or endpoint.query or endpoint.fragment):
+        raise ValueError('Admin upstream must be an HTTP or HTTPS origin')
+    return endpoint
+
+
+def proxy_admin(handler, endpoint, proxy_address):
+    try:
+        body = read_body(handler, request_length(handler))
+    except RequestError as error:
+        response(handler, error.status, {'error': str(error)})
+        return
+    headers = {}
+    for name, separator in (('Content-Type', ', '), ('Cookie', '; '), ('X-CSRF-Token', ', ')):
+        values = handler.headers.get_all(name, [])
+        if values:
+            headers[name] = separator.join(values)
+    forwarded = handler.headers.get_all('X-Forwarded-For', [])
+    peer = handler.client_address[0]
+    if proxy_address and ip_address(peer).is_loopback:
+        # The loopback nginx proxy replaces this header with Caddy's observed client.
+        attested = handler.headers.get('X-GP-Dashboard-Client', '').rsplit(',', 1)[-1].strip()
+        try:
+            peer = str(ip_address(attested))
+        except ValueError:
+            pass
+    headers['X-Forwarded-For'] = ', '.join([*forwarded, peer])
+    connect = HTTPSConnection if endpoint.scheme == 'https' else HTTPConnection
+    connection = connect(endpoint.hostname, endpoint.port, timeout=70)
+    try:
+        connection.request(handler.command, handler.path, body=body, headers=headers)
+        with connection.getresponse() as reply:
+            status = reply.status
+            data = reply.read()
+            forwarded_headers = [(name, value) for name, value in reply.getheaders()
+                                 if name.lower() in ('content-type', 'set-cookie', 'retry-after', 'location')]
+    except (OSError, HTTPException, ValueError):
+        response(handler, 502, {'error': 'admin upstream unavailable'})
+        return
+    finally:
+        connection.close()
+    response(handler, status, headers=forwarded_headers, data=data)
 
 
 def health_endpoint(url):
@@ -186,8 +237,11 @@ def source_review(report, configured_review, root):
 
 
 def serve(report: Path, port: int, release: Path | None = None, *,
-          release_store: Path | None = None, health_url: str | None = None, alert_report: Path | None = None):
+          release_store: Path | None = None, health_url: str | None = None, alert_report: Path | None = None,
+          admin_upstream: str | None = None):
     endpoint = health_endpoint(health_url) if health_url is not None else None
+    upstream = admin_endpoint(admin_upstream or os.environ.get('GP_ADMIN_UPSTREAM', DEFAULT_ADMIN_UPSTREAM))
+    proxy_address = os.environ.get('GP_ADMIN_NGINX_CLIENT_IP') == '1'
     if release is None and release_store is not None:
         release = release_store / 'release-result.json'
     log_path = os.environ.get('GUARDPOLICY_AGENT_LOG')
@@ -211,12 +265,25 @@ def serve(report: Path, port: int, release: Path | None = None, *,
         # Idle or slow clients release their thread instead of exhausting the container's pid limit.
         timeout = 20
 
-        def do_GET(self):
+        def dispatch(self):
             hosts = self.headers.get_all('Host', [])
-            if len(hosts) != 1 or not LOCAL_HOST.fullmatch(hosts[0]):
-                self.send_error(403)
-                return
             route = urlsplit(self.path).path
+            admin = route.startswith('/admin/api/')
+            if len(hosts) != 1 or not LOCAL_HOST.fullmatch(hosts[0]):
+                if admin:
+                    response(self, 403, {'error': 'invalid host'})
+                else:
+                    self.send_error(403)
+                return
+            if admin:
+                if self.path.startswith('/admin/api/'):
+                    proxy_admin(self, upstream, proxy_address)
+                else:
+                    response(self, 400, {'error': 'invalid request path'})
+                return
+            if self.command != 'GET':
+                self.send_error(501)
+                return
             if route not in routes:
                 self.send_error(404)
                 return
@@ -247,9 +314,18 @@ def serve(report: Path, port: int, release: Path | None = None, *,
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'")
+            policy = "default-src 'self'; frame-ancestors 'none'"
+            if route == '/admin':
+                policy += "; img-src 'self' https://avatars.githubusercontent.com"
+            self.send_header('Content-Security-Policy', policy)
             self.end_headers()
             self.wfile.write(data)
+
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_OPTIONS = do_PATCH = dispatch
+
+        def log_request(self, code='-', size='-'):
+            if not getattr(self, 'path', '').startswith('/admin/api/'):
+                super().log_request(code, size)
 
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
         print(f'GuardPolicy dashboard at http://127.0.0.1:{server.server_port}', flush=True)

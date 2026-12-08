@@ -210,6 +210,13 @@ public final class Engine {
          */
         public int size() { assert checkRep(); int n = rules.size(); assert checkRep(); return n; }
 
+        /** Returns rule names in their original declaration order.
+         * @return immutable list of names
+         * Precondition: the policy was parsed successfully or recovered by the parser.
+         * Postcondition: the policy and its evaluation order are unchanged.
+         */
+        public List<String> ruleNames() { return rules.stream().map(Rule::name).toList(); }
+
         /** Evaluates every rule and applies deny-overrides conflict resolution.
          * @param event validated immutable telemetry (nonnull)
          * @return immutable simulated response with matched rules and suppression reasons

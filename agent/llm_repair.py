@@ -15,16 +15,15 @@ from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener, urlopen
 
 from .controller import write_report
+from .config import GEMINI_BASE, effective_settings, secret_record, state_directory
 from .github import NoRedirect
 
 MAX_FILES = 5
 MAX_BYTES = 64 * 1024
 MAX_NOTES = 12 * 1024
 MAX_RESPONSE = 512 * 1024
-DEFAULT_MODELS = 'gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash'
 METADATA_TIMEOUT = 5
 RELEASE_PAGES = 16
-MODEL_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}')
 PATH_PART = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*')
 SOURCE_SUFFIXES = {'.js', '.cjs', '.mjs', '.jsx', '.ts', '.tsx'}
 EXCLUDED = {'test', 'tests', '__tests__', 'spec', 'specs', '__mocks__', 'fixtures', 'coverage',
@@ -82,38 +81,24 @@ def normalized_test_output(output):
     return '\n'.join(TEST_TIMING.sub('', line) for line in lines if not TEST_DURATION.fullmatch(line)).rstrip()
 
 
-def setting_seconds(name, default, minimum):
-    try:
-        value = int(os.environ.get(name, default))
-    except ValueError:
-        return default
-    return value if minimum <= value <= 2**31 - 1 else default
-
-
 class GeminiRepairClient:
     """Request a single bounded proposal using a persisted attempt budget and cache."""
 
     def __init__(self, state_dir, *, timeout=None):
         self.state_dir = Path(state_dir)
-        self.timeout = setting_seconds('GP_LLM_TIMEOUT', 120, 1) if timeout is None else timeout
-        self.cooldown_minutes = setting_seconds('GP_LLM_COOLDOWN_MINUTES', 30, 0)
+        settings = effective_settings(state_directory())
+        self.timeout = settings['llm_timeout_seconds'] if timeout is None else timeout
+        self.cooldown_minutes = settings['llm_cooldown_minutes']
         self.attempts = []
         try:
-            key_file = Path(os.environ.get('GP_GEMINI_KEY_FILE', '/run/secrets/gemini-api-key'))
-            with key_file.open(encoding='utf-8') as key:
-                self._key = key.read(4096).strip()
+            self._key = secret_record('gemini_api_key')[0]
             if not re.fullmatch(r'[a-zA-Z0-9_-]{1,4095}', self._key):
                 self._key = ''
         except (OSError, UnicodeError):
             self._key = ''
-        self.models = tuple(model.strip() for model in os.environ.get('GP_LLM_MODELS', DEFAULT_MODELS).split(',')
-                            if MODEL_NAME.fullmatch(model.strip()))
-        self.base_url = os.environ.get('GP_GEMINI_BASE_URL',
-                                       'https://generativelanguage.googleapis.com').rstrip('/')
-        try:
-            self.cap = max(0, int(os.environ.get('GP_LLM_DAILY_CAP', '20')))
-        except ValueError:
-            self.cap = 0
+        self.models = tuple(settings['llm_models'])
+        self.base_url = os.environ.get('GP_GEMINI_BASE_URL', GEMINI_BASE).rstrip('/')
+        self.cap = settings['llm_daily_cap']
 
     @property
     def configured(self):

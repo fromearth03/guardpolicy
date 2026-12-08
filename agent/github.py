@@ -6,6 +6,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .config import secret_record
+
 TOKEN_FILE = Path('/run/secrets/github-token')
 API = 'https://api.github.com'
 
@@ -50,7 +52,7 @@ class GitHub:
 
     def _headers(self):
         try:
-            token = self.token_file.read_text(encoding='ascii').strip()
+            token = secret_record('github_token', fallback=self.token_file)[0]
         except (OSError, UnicodeError):
             raise GitHubError('GitHub token file is unreadable.') from None
         if not re.fullmatch(r'[A-Za-z0-9_]+', token):

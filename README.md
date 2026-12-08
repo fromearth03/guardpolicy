@@ -38,6 +38,11 @@ notices. Missing optional risk data stays unknown in the report. The assignment 
 take zero or false for unavailable scores and flags. The scan gate blocks findings
 and incomplete scans regardless of their score.
 
+The public dashboard also links to `/admin`. GitHub users with write access to the
+configured repository can change agent settings, rotate credentials, validate deployment
+policy, and review the audit log.
+See [Admin setup and local development](docs/admin.md).
+
 | Ecosystem | Inputs |
 |---|---|
 | npm | package-lock.json or npm-shrinkwrap.json |

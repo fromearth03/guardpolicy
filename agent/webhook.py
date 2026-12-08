@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import hmac
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -12,7 +13,11 @@ import sqlite3
 import subprocess
 import sys
 from threading import Condition, Thread
+from urllib.parse import urlsplit
 
+from .admin import AdminAPI, PREFIX
+from .admin_http import RequestError, read_body, request_length
+from .config import secret_record
 from .controller import scan, write_report
 
 ECOSYSTEMS = {'npm': 'npm', 'pip': 'PyPI', 'go': 'Go', 'gomod': 'Go', 'rust': 'crates.io',
@@ -101,9 +106,10 @@ def process_alert(alert, target: Path, *, sandbox: bool, output: Path, receipt_p
     write_report(receipt_path, receipt)
 
 
-def receive(repository, secret, port, queue_path, target, sandbox, process):
+def receive(repository, secret, port, queue_path, target, sandbox, process, *, state=None, secrets=None,
+            bind='127.0.0.1', webhook_upstream_port=None):
     """Wake one worker on each verified webhook; persist deliveries across restarts."""
-    queue_path.parent.mkdir(parents=True, exist_ok=True)
+    admin = AdminAPI(state, secrets) if state is not None else None
     condition = Condition()
     stopping = False
 
@@ -129,10 +135,48 @@ def receive(repository, secret, port, queue_path, target, sandbox, process):
             super().setup()
             self.connection.settimeout(3)
 
-        def do_POST(self):
-            if self.path != '/webhook/github':
+        def dispatch(self):
+            if self.path.startswith(PREFIX) and admin is not None:
+                admin.handle(self)
+                return
+            if urlsplit(self.path).path != '/webhook/github':
                 self.send_error(404)
                 return
+            if webhook_upstream_port is not None:
+                self.relay_webhook()
+                return
+            if self.command != 'POST':
+                self.reply(405)
+                return
+            self.receive_webhook()
+
+        do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_OPTIONS = do_PATCH = dispatch
+
+        def log_request(self, code='-', size='-'):
+            if not getattr(self, 'path', '').startswith(PREFIX):
+                super().log_request(code, size)
+
+        def relay_webhook(self):
+            try:
+                body = read_body(self, request_length(self, MAX_BODY))
+            except RequestError as error:
+                self.reply(error.status)
+                return
+            headers = {name: self.headers[name] for name in
+                       ('Content-Type', 'X-Hub-Signature-256', 'X-GitHub-Event', 'X-GitHub-Delivery')
+                       if name in self.headers}
+            connection = HTTPConnection('127.0.0.1', webhook_upstream_port, timeout=5)
+            try:
+                connection.request(self.command, '/webhook/github', body=body, headers=headers)
+                with connection.getresponse() as result:
+                    status = result.status
+            except (OSError, HTTPException):
+                status = 503
+            finally:
+                connection.close()
+            self.reply(status)
+
+        def receive_webhook(self):
             try:
                 length = int(self.headers.get('Content-Length', '0'))
             except ValueError:
@@ -145,7 +189,16 @@ def receive(repository, secret, port, queue_path, target, sandbox, process):
             except OSError:
                 self.send_error(408)
                 return
-            digest = hmac.new(secret, body, hashlib.sha256).hexdigest()
+            try:
+                current = secret_record('webhook_secret', directory=secrets)[0].encode()
+            except (OSError, UnicodeError):
+                self.reply(503)
+                return
+            current = current or secret
+            if len(current) < 20:
+                self.reply(503)
+                return
+            digest = hmac.new(current, body, hashlib.sha256).hexdigest()
             signature = self.headers.get('X-Hub-Signature-256', '').encode('utf-8')
             if len(body) != length or not hmac.compare_digest(signature, ('sha256=' + digest).encode()):
                 self.send_error(403)
@@ -182,6 +235,13 @@ def receive(repository, secret, port, queue_path, target, sandbox, process):
             self.send_header('Content-Length', '0')
             self.end_headers()
 
+    if webhook_upstream_port is not None:
+        with ThreadingHTTPServer((bind, port), Handler) as server:
+            print(f'Agent HTTP server listening on {bind}:{server.server_port}', flush=True)
+            server.serve_forever()
+        return
+
+    queue_path.parent.mkdir(parents=True, exist_ok=True)
     with queue_path.with_suffix(queue_path.suffix + '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with closing(sqlite3.connect(queue_path)) as db, db:
@@ -192,10 +252,10 @@ def receive(repository, secret, port, queue_path, target, sandbox, process):
                 raise ValueError('Use a separate --queue for each repository and scan target')
             db.execute('''CREATE TABLE IF NOT EXISTS deliveries (
                 id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, alert TEXT NOT NULL, done INTEGER DEFAULT 0)''')
-        with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
+        with ThreadingHTTPServer((bind, port), Handler) as server:
             worker = Thread(target=work)
             worker.start()
-            print(f'Listening for {repository} alerts at http://127.0.0.1:{server.server_port}/webhook/github', flush=True)
+            print(f'Listening for {repository} alerts at http://{bind}:{server.server_port}/webhook/github', flush=True)
             try:
                 server.serve_forever()
             finally:

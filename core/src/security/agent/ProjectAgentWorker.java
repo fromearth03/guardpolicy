@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import security.Engine;
 import security.model.*;
 
@@ -26,7 +27,7 @@ final class ProjectAgentWorker {
     private final ProjectSecurityState state;
     private final AdvisoryRegistry registry;
     private final DecisionLog log;
-    private final Engine.ParseResult policy;
+    private final Supplier<Engine.ParseResult> policy;
     private final AdvisorySource scanner;
     private final RemediationTool updater;
     private final boolean exposed;
@@ -57,6 +58,24 @@ final class ProjectAgentWorker {
      * Postcondition: the worker is open and has no queued work.
      */
     ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Engine.ParseResult policy,
+                       AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook) {
+        this(project, registry, log, () -> policy, scanner, updater, exposed, hook);
+        assert policy != null;
+    }
+
+    /**
+     * Creates a worker that reads the active policy for each decision.
+     * @param project absolute normalized project path
+     * @param registry advisory registry shared by all workers
+     * @param log decision log shared by all workers
+     * @param policy thread-safe supplier of a parsed policy and diagnostics
+     * @param scanner advisory source
+     * @param updater sandbox tool, or null
+     * @param exposed whether the project is externally exposed
+     * @param hook optional live release commands
+     * Postcondition: the worker is open with an empty queue.
+     */
+    ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Supplier<Engine.ParseResult> policy,
                        AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook) {
         this.project = project;
         this.registry = registry;
@@ -178,6 +197,7 @@ final class ProjectAgentWorker {
                     return;
                 }
             }
+            var activePolicy = policy.get();
             if (event == null) {
                 event = scanner.scan(work.request());
                 CommandContext.requireMatchingScan(work.request(), event);
@@ -185,7 +205,7 @@ final class ProjectAgentWorker {
             boolean sourceReview = event.sourceReview() != null;
             boolean current = sourceReview || state.record(event);
             if (current && !sourceReview) registry.registerAll(event.findings().stream().map(Finding::advisory).toList());
-            var commands = new CommandContext(event, policy, scanner, updater, exposed, hook);
+            var commands = new CommandContext(event, activePolicy, scanner, updater, exposed, hook);
             result = commands.execute(current);
             commands.promotedScan().ifPresent(state::record);
             try { commands.publishLiveReport(result); }

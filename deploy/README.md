@@ -36,9 +36,11 @@ fi
 chmod 600 .env
 ```
 
-For an existing installation, check that `GP_REPO` points to the app repository. Add or update `GP_AUTO_MERGE=1` in `.env` for the demo. Set it to `0` to open PRs for review. For token rotation, write to the existing file as above or recreate the agent after replacing the file. The running container reads the bind-mounted token from disk for every GitHub API request.
+For an existing installation, check that `GP_REPO` points to the app repository. Set `GP_AUTO_MERGE=1` in `.env` for the demo or use `0` to open PRs for review. Settings saved in the [admin console](../docs/admin.md) take precedence over this value. Rotate tokens in the console, or maintain the original file when using it as the credential source.
 
 To enable LLM repair, put the Gemini key in `secrets/gemini-api-key` with file mode `600`. The installer creates an empty file when the key is absent. Compose mounts it read-only in `gp-agent`. Set `GP_LLM_MODELS`, `GP_LLM_TIMEOUT`, `GP_LLM_COOLDOWN_MINUTES` and `GP_LLM_DAILY_CAP` in `.env` to override the repair defaults. [Configuration defaults](../docs/llm-repair.md#configuration)
+
+The installer also creates the OAuth secret file and the agent's writable secret directory. If you start Compose directly, create them first with `touch secrets/github-oauth-client-secret`, `chmod 600 secrets/github-oauth-client-secret` and `install -d -m 700 secrets/admin`.
 
 ## Build and start the kit
 
@@ -53,7 +55,7 @@ ssh -T USER@VM_IP 'bash -s' < deploy/bin/deploy-vm.sh
 
 The installer builds `gp-agent` and `gp-dashboard`, starts the `tunnel` profile, and checks the shop and the webhook listener. On a busy 1 GB VM you can build the agent and dashboard images on an x86_64 laptop, load them on the VM, then start the Compose services with `--profile tunnel up -d --no-build proxy agent tunnel dashboard`. Docker's daemon, image downloads and builder use additional host resources. With the tunnel, the steady container limits total 372 MiB. During verification, the 104 MiB test container replaces the 48 MiB idle app colour, for a total of 428 MiB (448,790,528 bytes). Run one webhook relay profile at a time.
 
-Only `127.0.0.1:18080` and `127.0.0.1:8765` are published. The agent webhook, Cloudflare metrics and both app colours stay on `gp-demo-net`. Use SSH forwarding to view the shop and dashboard.
+The shop, dashboard and agent listener are published on host loopback at `127.0.0.1:18080`, `127.0.0.1:8765` and `127.0.0.1:18766`, respectively. Cloudflare metrics and both app colours stay on `gp-demo-net`. Use SSH forwarding to view the shop and dashboard.
 
 ```bash
 ssh -N -L 18080:127.0.0.1:18080 -L 8765:127.0.0.1:8765 USER@VM_IP
@@ -149,7 +151,7 @@ Set up the VM's `.env` and secret files before the first workflow run. Push the 
 
 `state/releases/versions/` holds the baseline and candidates. Each release contains `npm/` and `scan/bom.json`. The Python session holds the release lock while Java runs the deployment checks from `deploy/hook.json`. npm tests run in a disposable networkless container without the Docker socket. The active colour serves traffic during testing. The agent starts the idle colour, checks it directly, rescans, swaps the proxy route and verifies the release through nginx before updating the active pointer. Startup reconciles an interrupted switch against the committed pointer. The separate source publishing command runs after the release transaction closes.
 
-**The Docker socket makes `gp-agent` root-equivalent on the VM.** The image runs trusted shop source shipped in the kit and fixed deployment commands. The webhook secret and GitHub token are mounted read-only. The agent sends the token in GitHub API request headers and keeps it out of decision logs. An nginx reload is graceful, so a failed candidate can briefly receive requests before rollback.
+**The Docker socket makes `gp-agent` root-equivalent on the VM.** The image runs trusted shop source shipped in the kit and fixed deployment commands. Only the agent mounts the original read-only credential files and the directory for credentials set in the console. The agent sends its GitHub token in API request headers and keeps it out of decision logs. An nginx reload is graceful, so a failed candidate can briefly receive requests before rollback.
 
 ## Local proof and teardown
 
@@ -164,4 +166,4 @@ bash deploy/bin/teardown.sh --images
 
 ## Public site
 
-`https://guardpolicy.stellar-trace.tech` serves the read-only dashboard at `/`, the demo shop at `/shop` and the GitHub webhook at `/webhook/github`. The site block is `deploy/caddy/guardpolicy.caddy`. It is appended to the VM's shared Caddy configuration, then checked with `caddy validate` and applied with `systemctl reload caddy`. Other sites in that file are not changed. With `GP_PUBLIC_URL=https://...` in `.env`, `deploy-vm.sh` stops the quick tunnel and GitHub delivers to the public webhook. The dashboard has no write endpoints and the webhook rejects unsigned requests.
+`https://guardpolicy.stellar-trace.tech` serves the read-only dashboard at `/`, the authenticated console at `/admin`, the demo shop at `/shop` and the GitHub webhook at `/webhook/github`. The site block is `deploy/caddy/guardpolicy.caddy`. It is appended to the VM's shared Caddy configuration, then checked with `caddy validate` and applied with `systemctl reload caddy`. Other sites in that file are not changed. With `GP_PUBLIC_URL=https://...` in `.env`, `deploy-vm.sh` stops the quick tunnel and GitHub delivers to the public webhook. The webhook rejects unsigned requests.

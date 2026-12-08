@@ -1,11 +1,13 @@
 package security;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import security.agent.*;
 
 /** Java entry point for scheduled and Dependabot-triggered GuardPolicy scans. */
@@ -41,22 +43,34 @@ public final class AgentMain {
         if (!args[0].equals("run")) throw new IllegalArgumentException("Expected the run command");
         var options = Options.parse(Arrays.asList(args).subList(1, args.length).iterator());
         Path root = Path.of("").toAbsolutePath();
-        var policy = Engine.parseRecovering(Files.readString(options.policy));
+        var defaultPolicy = Engine.parseRecovering(Files.readString(options.policy));
+        Path policyOverride = Path.of(System.getenv().getOrDefault("GP_STATE_DIR", "data"),
+            "config", "deployment.guard");
+        Supplier<Engine.ParseResult> policy = () -> {
+            try {
+                var parsed = Engine.parseRecovering(Files.readString(policyOverride));
+                if (!parsed.errors().isEmpty()) throw new IllegalArgumentException("Invalid custom deployment policy");
+                return parsed;
+            } catch (NoSuchFileException absent) {
+                return defaultPolicy;
+            } catch (IOException error) {
+                throw new UncheckedIOException("Custom deployment policy could not be read", error);
+            }
+        };
         var deployHook = options.deployHook == null ? null : DeployHook.load(options.deployHook);
         var tools = new PythonTools(root, options.sandbox ? Set.copyOf(options.projects) : Set.of(), deployHook != null);
-        String secretText = options.secretFile == null ? System.getenv().getOrDefault("GUARDPOLICY_WEBHOOK_SECRET", "")
-            : Files.readString(options.secretFile).stripTrailing();
-        byte[] secret = secretText.getBytes(StandardCharsets.UTF_8);
-        if (!options.webhooks.isEmpty() && secret.length < 32)
-            throw new IllegalArgumentException("Set a webhook secret of at least 32 bytes using the secret file or environment");
+        Supplier<byte[]> secret = () -> webhookSecret(options.secretFile);
+        if (!options.webhooks.isEmpty() && secret.get().length < 20)
+            throw new IllegalArgumentException("Set a webhook secret using the secret file or environment");
         try (var supervisor = new AgentSupervisor(options.projects, policy, tools,
                  options.sandbox ? tools : null, options.exposed, options.log, deployHook);
              var webhook = options.webhooks.isEmpty() ? null
-                 : new WebhookServer(options.bind, options.port, secret, options.webhooks, supervisor)) {
+                 : new WebhookServer(options.bind, options.port, secret, options.webhooks, supervisor,
+                     Integer.toString(options.port).equals(System.getenv("GP_POLICY_VALIDATOR_PORT")))) {
             System.out.println("Decision log " + options.log.toAbsolutePath());
             if (options.once) {
                 var scans = options.projects.stream().map(supervisor::scanNow).toList();
-                int exit = policy.errors().isEmpty() ? 0 : 1;
+                int exit = defaultPolicy.errors().isEmpty() ? 0 : 1;
                 for (var scan : scans) {
                     var decision = scan.get();
                     System.out.println(decision.status() + " " + decision.project());
@@ -82,6 +96,22 @@ public final class AgentMain {
                 catch (IllegalStateException shuttingDown) { /* JVM shutdown has already started. */ }
             }
             return 0;
+        }
+    }
+
+    private static byte[] webhookSecret(Path fallback) {
+        Path override = Path.of(System.getenv().getOrDefault("GP_SECRETS_DIR", "/run/gp-secrets"), "webhook-secret");
+        try {
+            try {
+                return Files.readString(override).getBytes(StandardCharsets.UTF_8);
+            } catch (NoSuchFileException absent) {
+                String legacy = fallback == null ? System.getenv().getOrDefault("GUARDPOLICY_WEBHOOK_SECRET", "")
+                    : Files.readString(fallback).stripTrailing();
+                byte[] value = legacy.getBytes(StandardCharsets.UTF_8);
+                return value.length >= 32 ? value : new byte[0];
+            }
+        } catch (IOException error) {
+            return new byte[0];
         }
     }
 

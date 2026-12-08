@@ -10,9 +10,10 @@ import sys
 from time import sleep
 from urllib.parse import quote
 
+from .config import ADMIN_MODEL_NAME, MODEL_NAME, effective_settings, state_directory
 from .controller import write_report
 from .github import GitHub, GitHubError
-from .llm_repair import MODEL_NAME, bounded_text, checked_files, read_app_file
+from .llm_repair import bounded_text, checked_files, read_app_file
 from .release import REVIEW_APPROVED, REVIEW_ONLY, require_deployable, review_fingerprint, review_path
 
 FILES = ('package.json', 'package-lock.json')
@@ -150,7 +151,7 @@ class SourceFix:
             if llm_patch:
                 sources = evidence['files']
                 checked_files([{'path': path, 'contents': text} for path, text in sources.items()], sources)
-                if not MODEL_NAME.fullmatch(evidence['model']):
+                if not (MODEL_NAME.fullmatch(evidence['model']) or ADMIN_MODEL_NAME.fullmatch(evidence['model'])):
                     raise ValueError('Invalid repair model.')
                 staged = store / 'versions' / release
                 if not (staged / REVIEW_ONLY).is_file():
@@ -408,13 +409,13 @@ def check_review(staged, receipt):
 def main():
     try:
         github = GitHub(os.environ.get('GP_REPO'))
-        publisher = SourceFix(github, auto_merge=os.environ.get('GP_AUTO_MERGE', '1') == '1')
+        publisher = SourceFix(github, auto_merge=effective_settings(state_directory())['auto_merge'])
         result = publisher.publish(Path(os.environ['GUARDPOLICY_RELEASE_STORE']),
                                    os.environ['GUARDPOLICY_BASELINE'], os.environ['GUARDPOLICY_CANDIDATE'],
                                    json.load(sys.stdin))
     except GitHubError as error:
         result = {'status': 'failed', 'message': str(error)}
-    except (ValueError, KeyError, RecursionError):
+    except (ValueError, KeyError, OSError, RecursionError):
         result = {'status': 'failed', 'message': 'Source fix configuration or evidence was invalid.'}
     print(json.dumps(result))
 

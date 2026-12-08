@@ -5,14 +5,19 @@ export GP_ROOT="$PWD"
 test -f .env
 test -s secrets/webhook-secret
 test -s secrets/github-token
-if [[ -d secrets/gemini-api-key ]]; then
-    rmdir secrets/gemini-api-key
-fi
-if [[ ! -e secrets/gemini-api-key ]]; then
-    (umask 077; touch secrets/gemini-api-key)
-fi
+install -d -m 700 secrets/admin
+for secret in secrets/gemini-api-key secrets/github-oauth-client-secret; do
+    if [[ -d "$secret" ]]; then
+        rmdir "$secret"
+    fi
+    if [[ ! -e "$secret" ]]; then
+        install -m 600 /dev/null "$secret"
+    fi
+done
 tar -xzf guardpolicy-demo.tgz
 mkdir -p state/proxy
+GP_PROXY_CONFIG_HASH=$(sha256sum deploy/proxy.conf | cut -d' ' -f1)
+export GP_PROXY_CONFIG_HASH
 
 compose=(docker compose --project-name gp-demo --env-file .env -f deploy/compose.yml)
 "${compose[@]}" build agent
@@ -31,6 +36,11 @@ for ((attempt = 0; attempt < 90; attempt++)); do
        "${compose[@]}" exec -T agent python3 -c '
 from urllib.error import HTTPError
 from urllib.request import urlopen
+
+try:
+    urlopen("http://127.0.0.1:8766/admin/api/session", timeout=2).close()
+except OSError:
+    raise SystemExit(1)
 
 try:
     urlopen("http://127.0.0.1:8766/webhook/github", timeout=2).close()

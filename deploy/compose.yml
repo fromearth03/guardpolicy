@@ -7,6 +7,8 @@ services:
     mem_limit: 16m
     memswap_limit: 16m
     pids_limit: 32
+    labels:
+      com.guardpolicy.proxy-config: ${GP_PROXY_CONFIG_HASH:-local}
     ports:
       - '127.0.0.1:18080:8080'
       - '127.0.0.1:8765:8767'
@@ -31,6 +33,13 @@ services:
     environment:
       GP_REPO: ${GP_REPO:?Set GP_REPO to owner/repository}
       GP_HOST_STATE: ${GP_ROOT}/state
+      GP_STATE_DIR: /state
+      GP_SECRETS_DIR: /run/gp-secrets
+      GP_POLICY_VALIDATOR_PORT: '8768'
+      GP_GITHUB_OAUTH_CLIENT_ID: ${GP_GITHUB_OAUTH_CLIENT_ID:-}
+      GP_GITHUB_OAUTH_SECRET_FILE: /run/secrets/github-oauth-client-secret
+      GP_ADMIN_REPO: ${GP_ADMIN_REPO:-}
+      GP_PUBLIC_URL: ${GP_PUBLIC_URL:-http://127.0.0.1:8765}
       GP_SCAN_INTERVAL: ${GP_SCAN_INTERVAL:-300}
       GP_DELAY_FIRST_SCAN: ${GP_DELAY_FIRST_SCAN:-1}
       GP_AUTO_MERGE: ${GP_AUTO_MERGE:-1}
@@ -46,6 +55,17 @@ services:
       - ${GP_ROOT}/state:/state
       - ${GP_ROOT}/secrets/webhook-secret:/run/secrets/webhook-secret:ro
       - ${GP_ROOT}/secrets/gemini-api-key:/run/secrets/gemini-api-key:ro
+      - type: bind
+        source: ${GP_ROOT}/secrets/github-oauth-client-secret
+        target: /run/secrets/github-oauth-client-secret
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GP_ROOT}/secrets/admin
+        target: /run/gp-secrets
+        bind:
+          create_host_path: false
       - type: bind
         source: ${GP_ROOT}/secrets/github-token
         target: /run/secrets/github-token
@@ -63,7 +83,7 @@ services:
     memswap_limit: 56m
     pids_limit: 32
     depends_on: [agent]
-    command: ['--url', '${SMEE_URL:-}', '--target', 'http://gp-agent:8766/webhook/github']
+    command: ['--url', '${SMEE_URL:-}', '--target', 'http://gp-agent:8768/webhook/github']
     networks: [demo]
   tunnel:
     # Cloudflare quick tunnel: forwards GitHub's original bytes, so the HMAC signature still verifies.
@@ -75,7 +95,7 @@ services:
     memswap_limit: 60m
     pids_limit: 64
     depends_on: [agent]
-    command: ['tunnel', '--no-autoupdate', '--metrics', '0.0.0.0:2000', '--url', 'http://gp-agent:8766']
+    command: ['tunnel', '--no-autoupdate', '--metrics', '0.0.0.0:2000', '--url', 'http://gp-agent:8768']
     networks: [demo]
   dashboard:
     build:
@@ -88,6 +108,11 @@ services:
     memswap_limit: 24m
     pids_limit: 32
     network_mode: 'service:proxy'
+    labels:
+      com.guardpolicy.proxy-config: ${GP_PROXY_CONFIG_HASH:-local}
+    environment:
+      GP_ADMIN_NGINX_CLIENT_IP: '1'
+      GP_ADMIN_UPSTREAM: ${GP_ADMIN_UPSTREAM:-http://gp-agent:8766}
     command: ['--port', '8765', '--report', '/state/releases/active/scan-report.json', '--release-store', '/state/releases', '--health-url', 'http://127.0.0.1:8080/health']
     volumes:
       - ${GP_ROOT}/state:/state:ro

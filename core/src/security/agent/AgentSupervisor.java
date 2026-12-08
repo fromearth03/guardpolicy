@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import security.Engine;
 import security.model.*;
 
@@ -56,6 +57,23 @@ public final class AgentSupervisor implements AutoCloseable {
      */
     public AgentSupervisor(Collection<Path> projects, Engine.ParseResult policy, AdvisorySource scanner,
                            RemediationTool updater, boolean exposed, Path logFile, DeployHook hook) throws IOException {
+        this(projects, constantPolicy(policy), scanner, updater, exposed, logFile, hook);
+    }
+
+    /**
+     * Starts workers that resolve their policy on each scan.
+     * @param projects nonempty distinct absolute normalized paths
+     * @param policy thread-safe supplier of the current deployment policy
+     * @param scanner concurrent advisory source
+     * @param updater concurrent sandbox tool, or null for scan-only reporting
+     * @param exposed whether each watched project is externally exposed
+     * @param logFile unused path for this run's decision log
+     * @param hook optional operator-owned live commands for sandbox projects
+     * @throws IOException if the decision log cannot be created
+     * Postcondition: all workers can accept scans and scheduling is initially idle.
+     */
+    public AgentSupervisor(Collection<Path> projects, Supplier<Engine.ParseResult> policy, AdvisorySource scanner,
+                           RemediationTool updater, boolean exposed, Path logFile, DeployHook hook) throws IOException {
         if (hook != null && updater == null) throw new IllegalArgumentException("Live hooks require a sandbox updater");
         var configured = List.copyOf(projects);
         if (configured.isEmpty() || new HashSet<>(configured).size() != configured.size()
@@ -71,6 +89,11 @@ public final class AgentSupervisor implements AutoCloseable {
         executor = Executors.newFixedThreadPool(workers.size(), Thread.ofPlatform().name("guardpolicy-project-", 1).factory());
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("guardpolicy-scheduler").factory());
         workers.values().forEach(worker -> executor.submit(worker::run));
+    }
+
+    private static Supplier<Engine.ParseResult> constantPolicy(Engine.ParseResult policy) {
+        Objects.requireNonNull(policy);
+        return () -> policy;
     }
 
     /**
