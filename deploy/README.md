@@ -158,12 +158,6 @@ cd ~/guardpolicy-demo
 bash deploy/bin/teardown.sh --images
 ```
 
-## Expose the shop later
+## Public site
 
-Once a patched release is healthy, point a DNS A record at the VM. With the Caddy owner's approval, add a site block to the existing Caddy configuration and use its normal validation and reload procedure. Caddy can reach the shop through `127.0.0.1:18080`. Keep the dashboard on the SSH tunnel and GitHub delivery on the quick tunnel. Use a patched baseline before exposing the shop so a rollback restores a patched version.
-
-```caddyfile
-shop.example.com {
-    reverse_proxy 127.0.0.1:18080
-}
-```
+`https://guardpolicy.stellar-trace.tech` serves the read-only dashboard at `/`, the demo shop at `/shop` and the GitHub webhook at `/webhook/github`. The site block is `deploy/caddy/guardpolicy.caddy`. It is appended to the VM's shared Caddy configuration, then checked with `caddy validate` and applied with `systemctl reload caddy`. Other sites in that file are not changed. With `GP_PUBLIC_URL=https://...` in `.env`, `deploy-vm.sh` stops the quick tunnel and GitHub delivers to the public webhook. The dashboard has no write endpoints and the webhook rejects unsigned requests.
