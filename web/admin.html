@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SgrA* | Settings</title>
+  <link rel="icon" href="/assets/favicon.ico" type="image/x-icon">
+  <link rel="apple-touch-icon" href="/assets/sgra-icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/explain.js"></script>
+  <script defer src="/admin.js"></script>
+</head>
+<body class="admin-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header class="site-header">
+    <div class="site-bar">
+      <a href="/" class="brand" data-explain="brand"><img src="/assets/sgra-icon-64.png" width="40" height="40" alt=""><span>SgrA<span class="brand-accent">*</span></span></a>
+      <button id="menu" class="button" type="button" aria-controls="navigation" aria-expanded="false" data-explain="menu">Menu</button>
+      <nav id="navigation" aria-label="Dashboard pages">
+        <a class="nav-link" href="/#overview" data-explain="nav-overview">Overview</a>
+        <a class="nav-link" href="/#findings" data-explain="nav-findings">Findings</a>
+        <a class="nav-link" href="/#remediation" data-explain="nav-maintenance">Maintenance</a>
+        <a class="nav-link" href="/#agent" data-explain="nav-agent">Agent</a>
+        <a class="nav-link" href="/#source-review" data-explain="nav-source">Source Review</a>
+        <a class="nav-link" href="/docs" data-explain="nav-docs">Docs</a>
+        <a class="nav-link" href="/admin" aria-current="page" data-explain="nav-settings">Settings</a>
+      </nav>
+      <span id="connection" class="badge live" role="status" data-tone="neutral" data-explain="connection" tabindex="0" hidden>Checking</span>
+      <span id="admin-user" class="admin-user" hidden></span>
+      <button id="focus-toggle" class="button focus-toggle" type="button" aria-pressed="false" data-explain="focus-toggle">Focus mode</button>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <header class="dashboard-header">
+      <div class="page-header">
+        <div><h1 tabindex="-1">Settings</h1><p class="secondary">Change how SgrA* scans, repairs and deploys. Every change is recorded in the audit log.</p></div>
+        <button id="sign-out" class="button" type="button" data-explain="admin-signout" hidden>Sign out</button>
+      </div>
+    </header>
+    <div class="content">
+      <p id="admin-message" class="notice" role="status" hidden></p>
+
+      <section id="admin-gate" class="panel admin-gate" aria-labelledby="gate-title" hidden>
+        <img src="/assets/sgra-icon-180.png" width="72" height="72" alt="">
+        <h2 id="gate-title">Sign in to change settings</h2>
+        <p id="gate-detail" class="secondary">Only approved team members can open the settings. The rest of the dashboard stays public and read-only.</p>
+        <a id="gate-login" class="button button-primary" href="/admin/api/auth/login" data-explain="admin-login">Sign in with GitHub</a>
+      </section>
+
+      <div id="admin-app" hidden>
+        <div class="admin-tabs" role="tablist" aria-label="Settings sections">
+          <button type="button" role="tab" class="admin-tab" aria-selected="true" aria-controls="tab-repair" id="t-repair">Code repair</button>
+          <button type="button" role="tab" class="admin-tab" aria-selected="false" aria-controls="tab-agent" id="t-agent">Agent</button>
+          <button type="button" role="tab" class="admin-tab" aria-selected="false" aria-controls="tab-github" id="t-github">GitHub</button>
+          <button type="button" role="tab" class="admin-tab" aria-selected="false" aria-controls="tab-policy" id="t-policy">Policy rules</button>
+          <button type="button" role="tab" class="admin-tab" aria-selected="false" aria-controls="tab-audit" id="t-audit">Audit log</button>
+        </div>
+
+        <section id="tab-repair" role="tabpanel" aria-labelledby="t-repair" class="admin-panel">
+          <div class="admin-grid">
+            <form id="repair-form" class="panel card admin-card" data-explain="admin-repair" novalidate>
+              <div class="card-header"><h2>Model and limits</h2><p class="secondary">Used the next time the agent asks Gemini for a code fix.</p></div>
+              <div class="field">
+                <span class="field-label" id="models-label">Model order</span>
+                <p class="field-help secondary">The agent tries these in order and moves on when one is busy or too slow.</p>
+                <ol id="model-list" class="model-list" aria-labelledby="models-label"></ol>
+                <div class="inline-add"><input id="model-new" type="text" placeholder="gemini-2.5-flash" aria-label="Add a model" autocomplete="off" spellcheck="false"><button id="model-add" class="button" type="button">Add</button></div>
+                <p class="field-error" data-error="llm_models"></p>
+              </div>
+              <div class="field-row">
+                <label class="field"><span class="field-label">Daily request cap</span><input name="llm_daily_cap" type="number" min="1" max="500" inputmode="numeric"><span class="field-help secondary">1 to 500 per day</span><span class="field-error" data-error="llm_daily_cap"></span></label>
+                <label class="field"><span class="field-label">Request timeout</span><span class="unit"><input name="llm_timeout_seconds" type="number" min="10" max="300" inputmode="numeric"><span>s</span></span><span class="field-help secondary">10 to 300 seconds</span><span class="field-error" data-error="llm_timeout_seconds"></span></label>
+                <label class="field"><span class="field-label">Cool-down after failures</span><span class="unit"><input name="llm_cooldown_minutes" type="number" min="0" max="1440" inputmode="numeric"><span>min</span></span><span class="field-help secondary">0 to 1440 minutes</span><span class="field-error" data-error="llm_cooldown_minutes"></span></label>
+              </div>
+              <div class="form-actions"><span class="save-state secondary" role="status"></span><button class="button button-primary" type="submit">Save changes</button></div>
+            </form>
+            <div class="admin-side">
+              <section class="panel card admin-card" data-explain="admin-usage" tabindex="0">
+                <div class="card-header"><h2>Today's usage</h2><p id="usage-date" class="secondary"></p></div>
+                <div class="usage-meter"><div id="usage-bar" class="usage-fill"></div></div>
+                <p id="usage-text" class="usage-text"></p>
+                <p id="usage-cooldown" class="secondary"></p>
+              </section>
+              <form class="panel card admin-card secret-form" data-secret="gemini_api_key" data-explain="admin-secret" novalidate>
+                <div class="card-header"><h2>Gemini API key</h2><p class="secret-status secondary"></p></div>
+                <label class="field"><span class="field-label">New key</span><input name="value" type="password" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+                <p class="field-error" data-error="value"></p>
+                <div class="form-actions"><button class="button" type="button" data-action="test">Test key</button><button class="button button-primary" type="submit">Replace key</button></div>
+                <p class="test-result secondary" role="status"></p>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-agent" role="tabpanel" aria-labelledby="t-agent" class="admin-panel" hidden>
+          <form id="agent-form" class="panel card admin-card narrow" data-explain="admin-agent" novalidate>
+            <div class="card-header"><h2>Agent behaviour</h2><p class="secondary">How often the agent scans and whether it may merge its own fixes.</p></div>
+            <label class="field"><span class="field-label">Scan interval</span><span class="unit"><input name="scan_interval_seconds" type="number" min="60" max="86400" inputmode="numeric"><span>s</span></span><span class="field-help secondary">60 seconds to 1 day. <span data-applies="scan_interval_seconds"></span></span><span class="field-error" data-error="scan_interval_seconds"></span></label>
+            <label class="switch-field"><input name="auto_merge" type="checkbox" role="switch"><span class="switch" aria-hidden="true"></span><span><span class="field-label">Merge verified dependency fixes automatically</span><span class="field-help secondary">Fixes written by the AI model always wait for a person, even when this is on. <span data-applies="auto_merge"></span></span></span></label>
+            <div class="form-actions"><span class="save-state secondary" role="status"></span><button class="button button-primary" type="submit">Save changes</button></div>
+          </form>
+        </section>
+
+        <section id="tab-github" role="tabpanel" aria-labelledby="t-github" class="admin-panel" hidden>
+          <div class="admin-grid even">
+            <form class="panel card admin-card secret-form" data-secret="github_token" data-explain="admin-secret" novalidate>
+              <div class="card-header"><h2>GitHub token</h2><p class="secret-status secondary"></p></div>
+              <p class="field-help secondary">A fine-grained token limited to the demo app repository. The agent uses it to open and merge pull requests.</p>
+              <label class="field"><span class="field-label">New token</span><input name="value" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"></label>
+              <p class="field-error" data-error="value"></p>
+              <div class="form-actions"><button class="button button-primary" type="submit">Replace token</button></div>
+            </form>
+            <form class="panel card admin-card secret-form" data-secret="webhook_secret" data-explain="admin-secret" novalidate>
+              <div class="card-header"><h2>Webhook secret</h2><p class="secret-status secondary"></p></div>
+              <p class="field-help secondary">Must match the secret in the repository's webhook settings, or GitHub deliveries are rejected.</p>
+              <label class="field"><span class="field-label">New secret</span><input name="value" type="password" autocomplete="off" spellcheck="false" placeholder="At least 20 characters"></label>
+              <p class="field-error" data-error="value"></p>
+              <div class="form-actions"><button class="button button-primary" type="submit">Replace secret</button></div>
+            </form>
+          </div>
+        </section>
+
+        <section id="tab-policy" role="tabpanel" aria-labelledby="t-policy" class="admin-panel" hidden>
+          <div class="admin-grid wide">
+            <section class="panel card admin-card" data-explain="admin-policy">
+              <div class="card-header section-header"><div><h2>deployment.guard</h2><p id="policy-meta" class="secondary"></p></div></div>
+              <div class="editor"><pre id="policy-gutter" class="editor-gutter" aria-hidden="true"></pre><textarea id="policy-text" spellcheck="false" aria-label="Policy rules" wrap="off"></textarea></div>
+              <div class="form-actions"><span id="policy-state" class="save-state secondary" role="status"></span><button id="policy-validate" class="button" type="button">Check rules</button><button id="policy-save" class="button button-primary" type="button" disabled>Save policy</button></div>
+            </section>
+            <section class="panel card admin-card" data-explain="admin-policy-check">
+              <div class="card-header"><h2>Check result</h2><p id="policy-summary" class="secondary">Run a check to see the parsed rules.</p></div>
+              <ul id="policy-diagnostics" class="diagnostics"></ul>
+              <ol id="policy-rules" class="rule-list"></ol>
+            </section>
+          </div>
+        </section>
+
+        <section id="tab-audit" role="tabpanel" aria-labelledby="t-audit" class="admin-panel" hidden>
+          <section class="panel card admin-card" data-explain="admin-audit">
+            <div class="card-header"><h2>Audit log</h2><p class="secondary">Who changed what. Secret values are never recorded.</p></div>
+            <div class="table-scroll data-scroll"><table class="data-table"><thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Change</th><th scope="col">Before</th><th scope="col">After</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+          </section>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>
