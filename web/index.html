@@ -59,8 +59,27 @@
 
     <div class="content">
       <section id="page-overview" data-page="overview" aria-label="Overview">
+        <section id="hero" class="panel hero" data-tone="neutral" data-explain="hero" tabindex="0">
+          <div class="hero-main">
+            <p class="eyebrow">Production status</p>
+            <h2 id="hero-title" class="hero-title">Checking the latest evidence</h2>
+            <p id="hero-detail" class="hero-detail"></p>
+          </div>
+          <dl id="hero-facts" class="hero-facts"></dl>
+        </section>
+        <div class="overview-main">
+          <section class="panel card story" aria-labelledby="story-title" data-explain="story" tabindex="0">
+            <div class="card-header section-header"><h2 id="story-title">Latest fix</h2><a class="text-link" href="#remediation" data-explain="nav-maintenance">Maintenance <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+            <div id="story-body"><p class="empty">Loading release evidence…</p></div>
+          </section>
+          <section class="panel card" aria-labelledby="activity-title" data-explain="activity" tabindex="0">
+            <div class="card-header section-header"><h2 id="activity-title">What happened</h2><a class="text-link" href="#agent" data-explain="nav-agent">View agent <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+            <ol id="overview-activity" class="feed"><li class="empty">Loading recent activity…</li></ol>
+            <div id="release-activity" class="release-activity"><span class="secondary">Latest release decision</span><a id="decision-link" data-explain="release-status" href="#remediation">Checking</a><small id="decision-detail" class="secondary"></small></div>
+          </section>
+        </div>
         <div class="section-header overview-scan">
-          <h2>Latest dependency scan</h2>
+          <h2>Scan details</h2>
           <span id="scan-status" class="badge" data-explain="scan-status" tabindex="0">Loading</span>
         </div>
         <div id="overview-notice" class="notice" role="status" hidden></div>
@@ -76,7 +95,7 @@
           <article class="panel stat" data-explain="max-epss" tabindex="0"><div class="stat-label"><span>Max EPSS</span><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg></div><strong id="max-epss">…</strong><small>30-day exploit probability</small></article>
           <article class="panel stat" data-explain="app-health" tabindex="0"><div class="stat-label"><span>App health</span><svg class="icon" aria-hidden="true"><use href="#i-pulse"/></svg></div><strong id="service-state" class="state-value">Checking</strong><small id="service-detail"></small></article>
         </div>
-        <div class="charts">
+        <div class="charts charts-3">
           <section class="panel chart" aria-labelledby="severity-title" data-explain="severity-chart" tabindex="0">
             <div class="card-header"><h2 id="severity-title">Severity breakdown</h2><p class="secondary">Advisories by CVSS base score</p></div>
             <div id="severity-chart" class="donut-layout"><p class="empty">Loading severity counts…</p></div>
@@ -85,13 +104,6 @@
             <div class="card-header"><h2 id="ecosystem-title">Exposure by ecosystem</h2><p class="secondary">Select an ecosystem to view its findings.</p></div>
             <ul id="ecosystem-bars" class="bars" aria-label="Advisory counts by ecosystem"><li class="empty">Loading ecosystem counts…</li></ul>
           </section>
-        </div>
-        <div class="overview-lower">
-          <section class="panel card" aria-labelledby="activity-title" data-explain="activity" tabindex="0">
-            <div class="card-header section-header"><h2 id="activity-title">Agent activity</h2><a class="text-link" href="#agent" data-explain="nav-agent">View agent <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
-            <ol id="overview-activity" class="timeline compact"><li class="empty">Loading recent activity…</li></ol>
-            <div id="release-activity" class="release-activity"><span class="secondary">Latest release decision</span><a id="decision-link" data-explain="release-status" href="#remediation">Checking</a><small id="decision-detail" class="secondary"></small></div>
-          </section>
           <section class="panel chart" aria-labelledby="risk-title" data-explain="epss-chart" tabindex="0">
             <div class="card-header"><h2 id="risk-title">EPSS distribution</h2><p class="secondary">Estimated exploitation probability over 30 days</p></div>
             <ul id="risk-bars" class="bars" aria-label="Advisory counts by EPSS range"></ul>
@@ -99,7 +111,6 @@
           </section>
         </div>
       </section>
-
       <section id="page-findings" data-page="findings" aria-label="Advisory findings" hidden>
         <div class="panel findings" data-explain="findings-table" tabindex="0">
           <div class="table-head">
@@ -127,6 +138,10 @@
             </table>
           </div>
         </div>
+        <section class="panel card resolved" aria-labelledby="resolved-title" data-explain="resolved" tabindex="0">
+          <div class="card-header section-header"><div><h2 id="resolved-title">Fixed by the current release</h2><p id="resolved-detail" class="secondary"></p></div><span id="resolved-count" class="badge" data-tone="good">0</span></div>
+          <ul id="resolved-list" class="resolved-list"><li class="empty">Loading release evidence…</li></ul>
+        </section>
       </section>
 
       <section id="page-remediation" data-page="remediation" aria-label="Maintenance" hidden>

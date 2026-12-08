@@ -1,37 +1,9 @@
 [
   {
-    "id": "severity-kpi",
-    "x": 3.89,
-    "y": 32.09,
-    "width": 21.55,
-    "height": 16.55
-  },
-  {
-    "id": "active-release",
-    "x": 27.1,
-    "y": 32.09,
-    "width": 21.55,
-    "height": 16.55
-  },
-  {
     "id": "last-scan",
-    "x": 50.31,
-    "y": 32.09,
-    "width": 21.55,
-    "height": 16.55
-  },
-  {
-    "id": "llm-status",
-    "x": 73.52,
-    "y": 32.09,
-    "width": 21.55,
-    "height": 16.55
-  },
-  {
-    "id": "ecosystem-chart",
-    "x": 50.31,
-    "y": 65.8,
-    "width": 44.76,
-    "height": 33.65
+    "x": 75.71,
+    "y": 41.7,
+    "width": 16.72,
+    "height": 9.58
   }
 ]
