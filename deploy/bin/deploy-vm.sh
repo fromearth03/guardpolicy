@@ -5,6 +5,12 @@ export GP_ROOT="$PWD"
 test -f .env
 test -s secrets/webhook-secret
 test -s secrets/github-token
+if [[ -d secrets/gemini-api-key ]]; then
+    rmdir secrets/gemini-api-key
+fi
+if [[ ! -e secrets/gemini-api-key ]]; then
+    (umask 077; touch secrets/gemini-api-key)
+fi
 tar -xzf guardpolicy-demo.tgz
 mkdir -p state/proxy
 

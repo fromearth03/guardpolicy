@@ -31,6 +31,7 @@ sealed interface AgentCommand {
             case urgent_review -> new UrgentReview();
             case isolate -> new Isolate();
             case stage_patch -> new ApplyUpdate();
+            case llm_repair -> new RepairUpgrade();
             case manual_review -> new ManualReview();
             case deploy_patch -> new Promote();
             case open_fix_pr -> new OpenFixPr();
@@ -103,10 +104,22 @@ sealed interface AgentCommand {
         }
     }
 
-    /** Publishes the dependency fix after the live release transaction has closed. */
+    /** Requests a repair and retests it through the isolated test hook. */
+    record RepairUpgrade() implements AgentCommand {
+        /**
+         * @param context staged candidate with a failed isolated test
+         * @throws InterruptedException on cancellation
+         * Postcondition: the attempt and any retest are recorded, with the baseline still active.
+         */
+        @Override public void execute(CommandContext context) throws InterruptedException {
+            context.repairUpgrade();
+        }
+    }
+
+    /** Publishes the source fix after the release transaction has closed. */
     record OpenFixPr() implements AgentCommand {
         /**
-         * @param context current decision with a committed release
+         * @param context current decision with a committed release or a verified LLM patch
          * @throws InterruptedException on cancellation
          * Postcondition: the source fix outcome is recorded independently of promotion.
          */

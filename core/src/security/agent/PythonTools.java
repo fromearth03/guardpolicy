@@ -88,8 +88,9 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         )).toList();
         String input = JSON.toJson(Map.of("status", "findings", "findings", findings,
             "inventory", Map.of("dependencies", dependencies)));
-        JsonObject staged = invoke(input, 1800,
-            List.of("stage-update", project.toString(), baseline.activeRelease()));
+        var args = new ArrayList<>(List.of("stage-update", project.toString(), baseline.activeRelease()));
+        if (live) args.add("--allow-major-upgrade");
+        JsonObject staged = invoke(input, 1800, args);
         String candidate = staged.get("candidate").getAsString();
         return openRelease(project, candidate, baseline.activeRelease());
     }
@@ -111,7 +112,10 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         Process process = builder(args).start();
         var session = new PythonRelease(process, candidate);
         try {
-            session.inventory = Path.of(session.response().get("project").getAsString());
+            var ready = session.response();
+            session.inventory = Path.of(ready.get("project").getAsString());
+            session.majorUpgrade = ready.get("major_upgrade").getAsBoolean();
+            session.llmAvailable = ready.get("llm_available").getAsBoolean();
             return session;
         } catch (IOException | InterruptedException | RuntimeException error) {
             try { session.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
@@ -230,6 +234,8 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         private final BufferedWriter writer;
         private final String candidate;
         private Path inventory;
+        private boolean majorUpgrade;
+        private boolean llmAvailable;
 
         private PythonRelease(Process process, String candidate) {
             this.process = process;
@@ -252,11 +258,15 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
             }
         }
 
-        private boolean run(String command) throws IOException, InterruptedException {
+        private JsonObject request(String command) throws IOException, InterruptedException {
             writer.write(command);
             writer.newLine();
             writer.flush();
-            return response().get("ok").getAsBoolean();
+            return response();
+        }
+
+        private boolean run(String command) throws IOException, InterruptedException {
+            return request(command).get("ok").getAsBoolean();
         }
 
         private void require(String command) throws IOException, InterruptedException {
@@ -267,6 +277,25 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         @Override public String candidateName() { return candidate; }
         /** {@inheritDoc} */
         @Override public Path inventoryPath() { return inventory; }
+        /** {@inheritDoc} */
+        @Override public boolean majorUpgrade() { return majorUpgrade; }
+        /** {@inheritDoc} */
+        @Override public boolean llmAvailable() { return llmAvailable; }
+        /** {@inheritDoc} */
+        @Override public Optional<LlmPatch> llmRepair(String testOutput) throws IOException, InterruptedException {
+            var response = request(JSON.toJson(Map.of("operation", "llm_repair", "test_output", testOutput)));
+            var proposal = response.get("patch");
+            if (proposal == null || proposal.isJsonNull()) return Optional.empty();
+            try {
+                var data = proposal.getAsJsonObject();
+                var files = new HashMap<String, String>();
+                data.getAsJsonObject("files").asMap().forEach((path, value) -> files.put(path, value.getAsString()));
+                return Optional.of(new LlmPatch(data.get("package").getAsString(), data.get("from").getAsString(),
+                    data.get("to").getAsString(), data.get("model").getAsString(), files, false, testOutput));
+            } catch (IllegalArgumentException | IllegalStateException | NullPointerException error) {
+                throw new IOException("Invalid LLM repair response");
+            }
+        }
         /** {@inheritDoc} */
         @Override public boolean test() throws IOException, InterruptedException { return run("test"); }
         /** {@inheritDoc} */

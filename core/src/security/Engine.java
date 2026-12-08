@@ -25,9 +25,12 @@ public final class Engine {
         Map.entry("health_ok", Kind.BOOLEAN), Map.entry("patch_verified", Kind.BOOLEAN),
         Map.entry("scan_ok", Kind.BOOLEAN), Map.entry("candidate_deployed", Kind.BOOLEAN),
         Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER),
-        Map.entry("source_corroborated", Kind.NUMBER));
-    private static final Map<String, Object> SOURCE_DEFAULTS = Map.of(
-        "source_review", false, "source_score", 0.0, "source_corroborated", 0.0);
+        Map.entry("source_corroborated", Kind.NUMBER),
+        Map.entry("major_upgrade", Kind.BOOLEAN), Map.entry("llm_available", Kind.BOOLEAN),
+        Map.entry("llm_patch", Kind.BOOLEAN), Map.entry("llm_patch_verified", Kind.BOOLEAN));
+    private static final Map<String, Object> EVENT_DEFAULTS = Map.of(
+        "source_review", false, "source_score", 0.0, "source_corroborated", 0.0,
+        "major_upgrade", false, "llm_available", false, "llm_patch", false, "llm_patch_verified", false);
 
     private static boolean validCount(double count) {
         return count >= 0 && count <= Integer.MAX_VALUE && count == Math.rint(count);
@@ -48,7 +51,7 @@ public final class Engine {
          */
         public Event {
             Objects.requireNonNull(values, "values");
-            var complete = new HashMap<>(SOURCE_DEFAULTS);
+            var complete = new HashMap<>(EVENT_DEFAULTS);
             complete.putAll(values);
             values = Map.copyOf(complete);
             if (!valid(values)) throw new IllegalArgumentException("Invalid event: fields, types, CVE, or score ranges");
@@ -133,11 +136,13 @@ public final class Engine {
         isolate,
         /** Stage a patched candidate release in the sandbox. */
         stage_patch,
+        /** Request source repair after a staged update fails its tests. */
+        llm_repair,
         /** Request manual review when no fix exists. */
         manual_review,
         /** Promote a verified candidate release. */
         deploy_patch,
-        /** Publish the committed release's dependency fix in its source repository. */
+        /** Publish a committed dependency fix or an isolated, verified LLM repair. */
         open_fix_pr,
         /** Restore the prior release after a failed activation. */
         rollback
@@ -222,7 +227,12 @@ public final class Engine {
                 commands.remove(Action.stage_patch);
                 suppressed.add("stage_patch: affected dependency, available patch and complete scan required");
             }
-            boolean deploySafe = flag(event, "affected") && flag(event, "patch_available")
+            boolean llmPatch = flag(event, "llm_patch");
+            boolean repairAllowed = flag(event, "affected") && flag(event, "patch_available")
+                && !flag(event, "tests_passed") && flag(event, "llm_available") && !llmPatch;
+            if (!repairAllowed && commands.remove(Action.llm_repair))
+                suppressed.add("llm_repair: a staged failed upgrade and an available repair tool are required");
+            boolean deploySafe = !llmPatch && flag(event, "affected") && flag(event, "patch_available")
                 && flag(event, "tests_passed") && flag(event, "health_ok")
                 && flag(event, "patch_verified") && flag(event, "scan_ok")
                 && !commands.contains(Action.block_deployment) && !commands.contains(Action.isolate)
@@ -231,8 +241,9 @@ public final class Engine {
                 commands.remove(Action.deploy_patch);
                 suppressed.add("deploy_patch: verification incomplete or a blocking action takes priority");
             }
-            if (!commands.contains(Action.deploy_patch) && commands.remove(Action.open_fix_pr))
-                suppressed.add("open_fix_pr: verified promotion required");
+            boolean llmReview = llmPatch && flag(event, "llm_patch_verified");
+            if (!commands.contains(Action.deploy_patch) && !llmReview && commands.remove(Action.open_fix_pr))
+                suppressed.add("open_fix_pr: verified promotion or isolated LLM repair required");
             if (commands.contains(Action.rollback) && !flag(event, "candidate_deployed")) {
                 commands.remove(Action.rollback);
                 suppressed.add("rollback: no deployed candidate exists");
@@ -440,7 +451,7 @@ public final class Engine {
             throw new IllegalArgumentException("Unknown event field");
         for (var entry : SCHEMA.entrySet()) {
             String key = entry.getKey(), property = p.getProperty(key);
-            if (property == null && SOURCE_DEFAULTS.containsKey(key)) continue;
+            if (property == null && EVENT_DEFAULTS.containsKey(key)) continue;
             if (property == null) throw new IllegalArgumentException("Missing event field: " + key);
             String text = property.trim();
             Object value = switch (entry.getValue()) {

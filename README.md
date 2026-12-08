@@ -143,6 +143,15 @@ and readiness logic as a hook.
 
 For the Docker blue/green demo with webhook-triggered repair, see the [live deployment kit](deploy/README.md).
 
+## LLM repair for breaking npm upgrades
+
+In the live demo, GuardPolicy checks newer major versions when no published
+same-major candidate clears OSV. If the staged update breaks the app tests,
+the agent can ask Gemini for a source repair and rerun the tests in the isolated
+container. A verified repair opens a human-review PR and leaves the baseline
+active. Configure the optional key and model settings in the deployment kit.
+[Repair flow and safety limits](docs/llm-repair.md)
+
 ## Research
 
 Use the [LineVul CPU setup](docs/linevul.md) to score a C/C++ project with the

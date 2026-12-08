@@ -9,10 +9,10 @@ other `Engine.*` types are nested types of `security.Engine`; the diagrams drop 
 ## 1. Model package (DTOs and ADTs)
 
 Immutable DTOs are Java records (`Dependency`, `Advisory`, `Finding`, `ScanEvent`,
-`Decision`, `WebhookAlert`, `WorkflowRun`, `SourceReview`). The ADTs are final classes with an abstraction function,
-a representation invariant and `checkRep()` (`DependencyInventory`, `DependencyGraph`,
-`AdvisoryRegistry`, `ProjectSecurityState`, `ReleaseHistory`). `DependencyInventory` and
-`DependencyGraph` are immutable. The other three are mutable and thread safe.
+`Decision`, `WebhookAlert`, `WorkflowRun`, `SourceReview`). The ADTs define an abstraction function,
+a representation invariant and `checkRep()`. `DependencyInventory`, `DependencyGraph`,
+and `LlmPatch` are immutable. `AdvisoryRegistry`, `ProjectSecurityState`, and
+`ReleaseHistory` are mutable and thread safe.
 
 ```mermaid
 classDiagram
@@ -164,6 +164,18 @@ classDiagram
     +releases() List~String~
     -checkRep() boolean
   }
+  class LlmPatch {
+    <<ADT, immutable record>>
+    +String packageName
+    +String fromVersion
+    +String toVersion
+    +String model
+    +Map files
+    +boolean verified
+    +String testOutput
+    +withVerification(boolean) LlmPatch
+    -checkRep() boolean
+  }
 
   Dependency ..> PackageKey : packageKey()
   Finding --> Dependency
@@ -283,6 +295,9 @@ classDiagram
     <<interface>>
     +candidateName() String
     +inventoryPath() Path
+    +majorUpgrade() boolean
+    +llmAvailable() boolean
+    +llmRepair(String) Optional~LlmPatch~
     +test() boolean
     +preflight() boolean
     +activate() void
@@ -311,6 +326,7 @@ classDiagram
     ~execute(boolean) Decision
     ~record(Action) void
     ~stage() void
+    ~repairUpgrade() void
     ~promote() void
     ~rollback() void
     ~promotedScan() Optional~ScanEvent~
@@ -356,6 +372,8 @@ classDiagram
   CommandContext --> AdvisorySource : rescans candidate
   CommandContext --> RemediationTool
   CommandContext --> ReleaseTransaction : open during stage
+  CommandContext --> LlmPatch : review evidence
+  ReleaseTransaction ..> LlmPatch : stages proposal
   CommandContext --> ParseResult : policy.evaluate
   CommandContext ..> Decision : builds
   AdvisorySource <|.. PythonTools
@@ -379,8 +397,8 @@ Notes on the diagram.
 
 `AgentCommand` is a sealed interface (command pattern). Each DSL action in `Engine.Action`
 maps to exactly one record through the factory `AgentCommand.from(Action)`. The simple
-commands only record that an action ran. The staging, promotion, source publishing
-and rollback commands delegate to `CommandContext`.
+commands only record that an action ran. Staging, repair, promotion, source
+publishing, and rollback delegate to `CommandContext`.
 
 ```mermaid
 classDiagram
@@ -393,6 +411,7 @@ classDiagram
     urgent_review
     isolate
     stage_patch
+    llm_repair
     manual_review
     deploy_patch
     open_fix_pr
@@ -421,6 +440,9 @@ classDiagram
   class ApplyUpdate {
     <<record>>
   }
+  class RepairUpgrade {
+    <<record>>
+  }
   class Promote {
     <<record>>
   }
@@ -433,6 +455,7 @@ classDiagram
   class CommandContext {
     ~Set~String~ actions
     ~stage() void
+    ~repairUpgrade() void
     ~promote() void
     ~openFixPr() void
     ~rollback() void
@@ -444,6 +467,7 @@ classDiagram
   AgentCommand <|.. Isolate
   AgentCommand <|.. ManualReview
   AgentCommand <|.. ApplyUpdate
+  AgentCommand <|.. RepairUpgrade
   AgentCommand <|.. Promote
   AgentCommand <|.. OpenFixPr
   AgentCommand <|.. Rollback
@@ -454,6 +478,7 @@ classDiagram
   Isolate ..> CommandContext : actions.add("isolate")
   ManualReview ..> CommandContext : actions.add("manual_review")
   ApplyUpdate ..> CommandContext : stage()
+  RepairUpgrade ..> CommandContext : repairUpgrade()
   Promote ..> CommandContext : promote()
   OpenFixPr ..> CommandContext : openFixPr()
   Rollback ..> CommandContext : rollback()
@@ -469,8 +494,9 @@ Action to command mapping (`AgentCommand.from`):
 | `isolate` | `Isolate` | records `isolate` |
 | `manual_review` | `ManualReview` | records `manual_review` |
 | `stage_patch` | `ApplyUpdate` | `CommandContext.stage()`: stage, test, preflight, rescan, verify |
+| `llm_repair` | `RepairUpgrade` | requests a source proposal through Python and reruns isolated tests |
 | `deploy_patch` | `Promote` | `CommandContext.promote()`: activate, health check, commit or rollback |
-| `open_fix_pr` | `OpenFixPr` | `CommandContext.openFixPr()` sends verification evidence to the GitHub publishing hook after promotion |
+| `open_fix_pr` | `OpenFixPr` | sends committed update or verified LLM review evidence to the source hook |
 | `rollback` | `Rollback` | `CommandContext.rollback()`: restore baseline |
 
 ## 4. Sequence: webhook alert to promote or rollback
@@ -592,4 +618,42 @@ sequenceDiagram
     W->>LOG: Append SOURCE_REVIEW
   end
   UI->>LOG: Read latest successful source review
+```
+
+## 6. Sequence: isolated LLM repair
+
+```mermaid
+sequenceDiagram
+  participant CC as CommandContext
+  participant POL as Engine.Policy
+  participant PY as Python release session
+  participant RUN as Isolated test container
+  participant GEM as Gemini
+  participant FIX as Source fix hook
+
+  CC->>RUN: Test staged upgrade
+  RUN-->>CC: Failed test output
+  CC->>PY: Rescan staged dependency inventory
+  PY-->>CC: Candidate scan
+  CC->>POL: Evaluate candidate with llm_available and failed tests
+  POL-->>CC: llm_repair when permitted
+  CC->>PY: Request repair with failing output
+  PY->>GEM: Upgrade, test output, release notes and app source
+  GEM-->>PY: JSON proposal
+  PY->>PY: Validate paths and sizes, mark review-only, apply replacements
+  PY-->>CC: LlmPatch or empty result
+  opt Patch applied
+    CC->>RUN: Rerun app tests in a new container
+    RUN-->>CC: Retest result and output
+  end
+  CC->>POL: Evaluate repair and scan outcome
+  alt Verified repair
+    POL-->>CC: open_fix_pr and manual_review
+    CC->>PY: Close release transaction
+    CC->>FIX: Publish verified source and dependency diff for human review
+  else Failed repair
+    POL-->>CC: block_deployment and manual_review
+    CC->>PY: Close release transaction
+  end
+  Note over CC,FIX: The baseline remains active
 ```

@@ -52,6 +52,7 @@ def cli():
     stage = commands.add_parser('stage-update', help='Prepare a sandbox candidate without activating it')
     stage.add_argument('store', type=Path)
     stage.add_argument('baseline')
+    stage.add_argument('--allow-major-upgrade', action='store_true', help=argparse.SUPPRESS)
     session = commands.add_parser('release-session', help='Run locked release operations for the Java agent')
     session.add_argument('store', type=Path)
     session.add_argument('candidate')
@@ -101,7 +102,8 @@ def cli():
             return 0 if result['status'] == 'promoted' else 1
         elif args.command == 'stage-update':
             from .sandbox_update import stage_sandbox
-            print(json.dumps(stage_sandbox(args.store, args.baseline, json.load(sys.stdin))))
+            print(json.dumps(stage_sandbox(args.store, args.baseline, json.load(sys.stdin),
+                                           allow_major_upgrade=args.allow_major_upgrade)))
         elif args.command == 'release-session':
             from .java_tools import release_session
             release_session(args.store, args.candidate, args.baseline, external_checks=args.external_checks)

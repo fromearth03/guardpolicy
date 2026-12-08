@@ -107,3 +107,14 @@ EngineRecoveryTest.sourceFixRequiresPermissionToPromote asserts exactly
 12 rules in core/deployment.guard. Adding the three specified rules while
 preserving the existing rules changes the count to 15. That existing test
 needs a Phase B adjustment to run green against the expanded default policy.
+
+Phase B integration partitions
+
+tests/test_llm_session.py
+- test_applied_patch_cannot_be_activated_after_session_restart: fake Gemini
+  proposal reaches the release protocol and writes source only to the staged
+  app. The persistent marker rejects activation in a new session, local
+  promotion, and the Docker build, start, and switch commands.
+- test_notes_use_npm_repository_and_limit_the_version_range: npm repository
+  metadata points to GitHub. Include releases strictly after the installed
+  version through the staged version, excluding later and baseline notes.

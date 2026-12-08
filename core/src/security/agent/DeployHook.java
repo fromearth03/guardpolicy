@@ -92,11 +92,11 @@ public final class DeployHook {
      * Sends verification evidence to the fixed source publishing command on standard input.
      * @param store project release store
      * @param baseline original active release name
-     * @param candidate committed release name
+     * @param candidate committed or review-only verified release name
      * @param evidence JSON with the scan and release check results
      * @return the bounded command outcome
      * @throws InterruptedException on cancellation
-     * Precondition: source fix publishing is configured and the candidate is committed.
+     * Precondition: source fix publishing is configured and the candidate can be published.
      * Postcondition: a timed-out process is terminated.
      */
     HookResult sourceFix(Path store, String baseline, String candidate, String evidence) throws InterruptedException {

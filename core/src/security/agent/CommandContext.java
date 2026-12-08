@@ -49,6 +49,11 @@ final class CommandContext {
     private Boolean preflightPassed;
     private Boolean activationHealthy;
     private Decision.SourceFix sourceFix;
+    private boolean majorUpgrade;
+    private boolean llmAvailable;
+    private boolean llmAttempted;
+    private LlmPatch llmPatch;
+    private String latestTestOutput;
 
     /**
      * Starts the command state for one observation.
@@ -98,8 +103,9 @@ final class CommandContext {
             && (hook != null || hookResults.isEmpty())
             && status != null && STATUSES.contains(status) && (active == null || !active.isBlank())
             && (release == null) == (history == null)
+            && (llmPatch == null || llmAttempted && hook != null)
             && (!status.equals("promoted") || (active != null && verifiedCandidate != null
-                && verifiedCandidate.complete() && verifiedCandidate.findings().isEmpty()));
+                && verifiedCandidate.complete() && verifiedCandidate.findings().isEmpty() && !llmAttempted));
     }
 
     /**
@@ -198,7 +204,9 @@ final class CommandContext {
                 release = transaction;
                 record(Action.stage_patch);
                 candidateName = transaction.candidateName();
-                testsPassed = hook == null ? transaction.test() : runHook("test");
+                majorUpgrade = transaction.majorUpgrade();
+                llmAvailable = hook != null && transaction.llmAvailable();
+                testsPassed = testCandidate();
                 if (testsPassed) {
                     preflightPassed = hook == null ? transaction.preflight()
                         : runHook("build") && runHook("start") && runHook("preflight");
@@ -214,6 +222,11 @@ final class CommandContext {
                 if (!coverage) suppressed.add("verification: candidate inventory lost a manifest or package");
                 candidate.diagnostics().forEach(message -> suppressed.add("candidate: " + message));
                 var approval = evaluate(candidateFinding(), scanOk, testsPassed, Boolean.TRUE.equals(preflightPassed), verified, false);
+                if (approval.actions().contains(Action.llm_repair)) {
+                    AgentCommand.from(Action.llm_repair).execute(this);
+                    if (llmPatch != null) llmPatch = llmPatch.withVerification(testsPassed && scanOk && verified);
+                    approval = evaluate(candidateFinding(), scanOk, testsPassed, false, verified, false);
+                }
                 if (approval.actions().contains(Action.deploy_patch)) {
                     verifiedCandidate = candidate;
                     new AgentCommand.Promote().execute(this);
@@ -221,18 +234,62 @@ final class CommandContext {
                 } else {
                     status = "blocked";
                     for (var action : approval.actions()) {
-                        if (action != Action.stage_patch) AgentCommand.from(action).execute(this);
+                        if (action != Action.stage_patch && action != Action.open_fix_pr)
+                            AgentCommand.from(action).execute(this);
+                    }
+                    if (llmVerified()) {
+                        verifiedCandidate = candidate;
+                        publishSource = approval.actions().contains(Action.open_fix_pr);
+                    } else if (llmAttempted || majorUpgrade && !testsPassed) {
+                        record(Action.block_deployment);
+                        record(Action.manual_review);
                     }
                 }
             } finally {
                 release = null;
                 history = null;
             }
-            if (publishSource && status.equals("promoted") && hook != null && hook.hasSourceFix())
+            if (publishSource && (status.equals("promoted") || llmVerified()) && hook != null && hook.hasSourceFix())
                 AgentCommand.from(Action.open_fix_pr).execute(this);
+            else if (publishSource && llmVerified())
+                suppressed.add("open_fix_pr: source fix publishing is not configured");
         } finally {
             assert checkRep();
         }
+    }
+
+    private boolean testCandidate() throws IOException, InterruptedException {
+        if (hook == null) return release.test();
+        boolean passed = runHook("test");
+        latestTestOutput = hookResults.getLast().output();
+        return passed;
+    }
+
+    /**
+     * Requests one source repair and runs the isolated test hook again when a proposal was applied.
+     * @throws InterruptedException on cancellation
+     * Precondition: policy allowed repair of a staged candidate after its external tests failed.
+     * Postcondition: the repair outcome and test evidence are available for policy evaluation.
+     */
+    void repairUpgrade() throws InterruptedException {
+        if (release == null || !llmAvailable || llmAttempted || !Boolean.FALSE.equals(testsPassed))
+            throw new IllegalStateException("Repair requires a failed test in the isolated hook");
+        llmAttempted = true;
+        record(Action.llm_repair);
+        try {
+            llmPatch = release.llmRepair(latestTestOutput).orElse(null);
+            if (llmPatch == null) {
+                suppressed.add("llm_repair: no valid proposal was applied");
+                return;
+            }
+            testsPassed = testCandidate();
+        } catch (IOException | RuntimeException error) {
+            suppressed.add("llm_repair: repair or retest failed");
+        }
+    }
+
+    private boolean llmVerified() {
+        return llmPatch != null && llmPatch.verified();
     }
 
     /**
@@ -262,6 +319,7 @@ final class CommandContext {
     void promote() throws IOException, InterruptedException {
         assert checkRep();
         try {
+            if (llmAttempted) throw new IOException("LLM repair candidates require human review");
             // Until an acknowledgement arrives, the pointer may have changed or been restored by the tool.
             active = null;
             release.activate();
@@ -324,13 +382,15 @@ final class CommandContext {
     }
 
     /**
-     * Publishes dependency manifests from the committed release with its verification evidence.
+     * Publishes the committed dependency manifests or the verified, review-only LLM patch.
      * @throws InterruptedException on cancellation
-     * Precondition: called after promotion closes the release transaction.
+     * Precondition: the release transaction is closed and source publishing is configured.
      * Postcondition: the source outcome is recorded and the live release state is unchanged.
      */
     void openFixPr() throws InterruptedException {
-        assert status.equals("promoted") && release == null && hook.hasSourceFix();
+        if (release != null || hook == null || !hook.hasSourceFix()
+                || !(llmVerified() || status.equals("promoted") && !llmAttempted))
+            throw new IllegalStateException("Source publishing requires promotion or verified LLM repair");
         record(Action.open_fix_pr);
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("alert", event.alert());
@@ -341,12 +401,21 @@ final class CommandContext {
         evidence.put("activation_healthy", activationHealthy);
         evidence.put("scans_complete", coverage && verifiedCandidate.complete());
         evidence.put("remaining_findings", verifiedCandidate.findings().size());
+        if (llmVerified()) {
+            evidence.put("llm_patch", true);
+            evidence.put("llm_patch_verified", true);
+            evidence.put("model", llmPatch.model());
+            evidence.put("files", llmPatch.files());
+            evidence.put("test_output_before", llmPatch.testOutput());
+            evidence.put("test_output_after", latestTestOutput);
+        }
         try {
-            var result = hook.sourceFix(event.project(), event.activeRelease(), active, new Gson().toJson(evidence));
+            var result = hook.sourceFix(event.project(), event.activeRelease(), candidateName, new Gson().toJson(evidence));
             if (result.status().equals("passed")) {
                 sourceFix = new Gson().fromJson(result.output(), Decision.SourceFix.class);
-                if (sourceFix != null && Set.of("merged", "open", "queued", "closed", "already_fixed", "failed")
-                        .contains(sourceFix.status())) return;
+                var allowed = llmVerified() ? Set.of("open", "closed", "already_fixed", "failed")
+                    : Set.of("merged", "open", "queued", "closed", "already_fixed", "failed");
+                if (sourceFix != null && allowed.contains(sourceFix.status())) return;
             }
             sourceFix = new Decision.SourceFix("failed", null, null, result.status().equals("timed_out")
                 ? "Source fix command timed out." : "Source fix command returned no valid result.");
@@ -376,6 +445,9 @@ final class CommandContext {
         report.put("health_ok", preflightPassed);
         report.put("activation_health_ok", activationHealthy);
         report.put("scans_complete", candidateScan != null && candidateScan.complete() && coverage);
+        report.put("major_upgrade", majorUpgrade);
+        report.put("llm_patch", llmAttempted);
+        report.put("llm_patch_verified", llmVerified());
         report.put("removed_findings", candidateScan == null ? List.of() : removed);
         report.put("remaining_findings", after);
         if (decision.sourceFix() != null) report.put("source_fix", decision.sourceFix());
@@ -436,6 +508,8 @@ final class CommandContext {
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
             Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
+            Map.entry("major_upgrade", majorUpgrade), Map.entry("llm_available", llmAvailable),
+            Map.entry("llm_patch", llmAttempted), Map.entry("llm_patch_verified", llmVerified()),
             Map.entry("source_review", source != null),
             Map.entry("source_score", source == null ? 0.0 : source.score()),
             Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated())

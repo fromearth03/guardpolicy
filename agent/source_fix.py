@@ -1,6 +1,7 @@
-"""Publish the committed npm dependency files and verified release evidence."""
+"""Publish verified npm dependency updates and review-only source repairs."""
 from base64 import b64decode
-from hashlib import sha1
+from difflib import unified_diff
+from hashlib import sha1, sha256
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,8 @@ from time import sleep
 from urllib.parse import quote
 
 from .github import GitHub, GitHubError
+from .llm_repair import MODEL_NAME, bounded_text, checked_files, read_app_file
+from .release import require_deployable
 
 FILES = ('package.json', 'package-lock.json')
 DEPENDENCY_GROUPS = ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies')
@@ -17,6 +20,7 @@ RELEASE = re.compile(r'(?:baseline|candidate-[0-9a-f]{12})')
 SHA = re.compile(r'[0-9a-f]{40}')
 NPM_NAME = re.compile(r'@?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)?')
 NPM_VERSION = re.compile(r'[0-9]+(?:\.[0-9]+){0,3}')
+REVIEW_LABELS = ('LLM patch', 'needs review')
 
 
 def git_sha(value):
@@ -30,7 +34,7 @@ def blob_sha(content):
     return sha1(f'blob {len(data)}\0'.encode() + data, usedforsecurity=False).hexdigest()
 
 
-def release_files(store, name):
+def release_files(store, name, sources=()):
     if not RELEASE.fullmatch(name or ''):
         raise ValueError('Invalid release ID.')
     root = store / 'versions' / name / 'npm'
@@ -42,12 +46,14 @@ def release_files(store, name):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024 * 1024:
             raise ValueError('Invalid or oversized npm manifest.')
         result[file] = path.read_bytes().decode('utf-8')
+    result.update({file: read_app_file(root, file) for file in sources})
     return result
 
 
-def read_evidence(evidence):
-    if any(evidence[key] is not True for key in
-           ('tests_passed', 'preflight_passed', 'activation_healthy', 'scans_complete')):
+def read_evidence(evidence, llm_patch):
+    checks = ['tests_passed', 'scans_complete']
+    checks.extend(['llm_patch_verified'] if llm_patch else ['preflight_passed', 'activation_healthy'])
+    if any(evidence[key] is not True for key in checks):
         raise ValueError('Unverified release.')
     if evidence['remaining_findings'] != 0:
         raise ValueError('The release has remaining advisories.')
@@ -59,7 +65,7 @@ def read_evidence(evidence):
     return changes
 
 
-def pull_body(changes, evidence, release):
+def pull_body(changes, evidence, release, llm_patch, prior, fixed):
     alert = evidence.get('alert') or {}
     number = alert.get('number')
     advisories = ', '.join(f'`{item}`' for item in alert.get('advisoryIds', ()))
@@ -71,9 +77,31 @@ def pull_body(changes, evidence, release):
     lines.extend(['', '## Cleared advisories'])
     lines.extend(f'- `{advisory}` for `{package}` ({ecosystem})'
                  for ecosystem, package, advisory in sorted(evidence['cleared']))
-    lines.extend(['', '## Verification', '- npm test: passed', '- Candidate health: passed',
-                  '- Post-switch proxy health: passed', '- Rescan: complete, 0 remaining advisories'])
+    lines.extend(['', '## Verification', '- npm test: passed', '- Rescan: complete, 0 remaining advisories'])
+    if llm_patch:
+        lines.extend(['', 'This LLM patch needs human review. The baseline is still active.',
+                      f'Model: `{evidence["model"]}`',
+                      '', '### Test output before repair', '', code_block(evidence['test_output_before'], 8192),
+                      '', '### Test output after repair', '', code_block(evidence['test_output_after'], 8192),
+                      '', '### Diff', '', code_block(patch_diff(prior, fixed), 32 * 1024)])
+    else:
+        lines.extend(['- Candidate health: passed', '- Post-switch proxy health: passed'])
     return '\n'.join(lines)
+
+
+def patch_diff(prior, fixed):
+    lines = []
+    for file in sorted(fixed, key=lambda name: (name in FILES, name)):
+        lines.extend(unified_diff(prior[file].splitlines(), fixed[file].splitlines(),
+                                  fromfile=f'a/{file}', tofile=f'b/{file}', lineterm=''))
+    return '\n'.join(lines)
+
+
+def code_block(value, limit):
+    # Indented code blocks keep Markdown in untrusted output inert.
+    indent = '\n'.join('    ' + line for line in bounded_text(value, limit).splitlines())
+    text = bounded_text(indent, limit)
+    return text if text == indent and len(value.encode('utf-8')) <= limit else text + '\n    [output truncated]'
 
 
 def npm_pins(manifest):
@@ -97,44 +125,69 @@ class SourceFix:
     def publish(self, store, baseline, release, evidence):
         self.number = None
         try:
-            changes = read_evidence(evidence)
+            llm_patch = evidence.get('llm_patch', False)
+            if type(llm_patch) is not bool:
+                raise ValueError('Invalid LLM patch flag.')
+            changes = read_evidence(evidence, llm_patch)
             if not RELEASE.fullmatch(release or '') or release == baseline:
-                raise ValueError('Invalid promoted release.')
-            if (store / 'active').resolve(strict=True) != store / 'versions' / release:
-                raise ValueError('Release is not active.')
-            prior = release_files(store, baseline)
-            fixed = release_files(store, release)
+                raise ValueError('Invalid candidate release.')
+            active = baseline if llm_patch else release
+            if (store / 'active').resolve(strict=True) != store / 'versions' / active:
+                raise ValueError('Unexpected active release.')
+            sources = {}
+            if llm_patch:
+                sources = evidence['files']
+                checked_files([{'path': path, 'contents': text} for path, text in sources.items()], sources)
+                if not MODEL_NAME.fullmatch(evidence['model']):
+                    raise ValueError('Invalid repair model.')
+            else:
+                require_deployable(store / 'versions' / release)
+            prior = release_files(store, baseline, sources)
+            fixed = release_files(store, release, sources)
+            if llm_patch and (any(fixed[file] != contents for file, contents in sources.items())
+                              or all(prior[file] == fixed[file] for file in sources)):
+                raise ValueError('The candidate does not contain the verified source changes.')
             fixed_pins = npm_pins(json.loads(fixed['package.json']))
             direct = [(name, new) for name, _, new in changes if fixed_pins.get(name) == new]
             if not direct:
                 raise ValueError('No updated npm pin.')
             name, version = direct[0]
-            branch = 'guardpolicy/fix-' + name.lstrip('@').replace('/', '-') + '-' + version
+            branch = name.lstrip('@').replace('/', '-') + '-' + version
             title = f'Fix {name} to {version}' if len(changes) == 1 else f'Fix npm dependencies including {name} {version}'
-            return self._publish(branch, title, pull_body(changes, evidence, release), prior, fixed, direct)
+            if llm_patch:
+                identity = json.dumps(fixed, sort_keys=True).encode('utf-8')
+                branch = 'guardpolicy/llm-' + branch + '-' + sha256(identity).hexdigest()[:16]
+                title = 'LLM patch, needs review: ' + title
+            else:
+                branch = 'guardpolicy/fix-' + branch
+            body = pull_body(changes, evidence, release, llm_patch, prior, fixed)
+            return self._publish(branch, title, body, prior, fixed, direct, llm_patch=llm_patch)
         except GitHubError as error:
             return self.result('failed', str(error))
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return self.result('failed', 'Source fix evidence or GitHub response was invalid.')
 
-    def _publish(self, branch, title, body, prior, fixed, direct):
+    def _publish(self, branch, title, body, prior, fixed, direct, *, llm_patch):
         request = self.github.request
         repo = request()
         default = repo['default_branch']
         base = self._ref(default)
-        tree_sha, entries = self._tree(base)
-        fixed_blobs = {file: blob_sha(fixed[file]) for file in FILES}
-        prior_blobs = {file: blob_sha(prior[file]) for file in FILES}
-        source_blobs = {file: self._manifest_blob(entries, file) for file in FILES}
+        recursive = any('/' in file for file in fixed)
+        tree_sha, entries = self._tree(base, recursive=recursive)
+        fixed_blobs = {file: blob_sha(contents) for file, contents in fixed.items()}
+        prior_blobs = {file: blob_sha(contents) for file, contents in prior.items()}
+        source_blobs = {file: self._regular_blob(entries, file) for file in fixed}
         existing = self._existing_pull(branch, default)
-        changed = [file for file in FILES if source_blobs[file] not in (prior_blobs[file], fixed_blobs[file])]
+        changed = [file for file in fixed if source_blobs[file] not in (prior_blobs[file], fixed_blobs[file])]
+        if llm_patch and changed:
+            raise GitHubError('The app repository diverged from the verified baseline.')
         current = {file: self._read_blob(source_blobs[file]) for file in changed}
         if changed:
             for file in FILES:
                 if file not in current:
                     current[file] = json.loads(fixed[file] if source_blobs[file] == fixed_blobs[file] else prior[file])
         if source_blobs == fixed_blobs or (changed and self._already_fixed(current, direct)):
-            if existing and existing['state'] == 'closed':
+            if not llm_patch and existing and existing['state'] == 'closed':
                 self._use_number(existing)
                 if request(f'/pulls/{self.number}').get('merged') is True:
                     return self.result('merged', 'The source fix was already merged.')
@@ -153,7 +206,7 @@ class SourceFix:
             tree = request('/git/trees', method='POST', body={
                 'base_tree': tree_sha,
                 'tree': [{'path': file, 'mode': entries[file]['mode'], 'type': 'blob', 'content': fixed[file]}
-                         for file in FILES if source_blobs[file] != fixed_blobs[file]],
+                         for file in fixed if source_blobs[file] != fixed_blobs[file]],
             })
             commit = request('/git/commits', method='POST', body={
                 'message': title, 'tree': git_sha(tree['sha']), 'parents': [base],
@@ -164,7 +217,7 @@ class SourceFix:
             except GitHubError as error:
                 if error.status != 422 or (head := self._ref(branch, absent=True)) is None:
                     raise
-        self._verify_branch(base, head, fixed_blobs)
+        self._verify_branch(base, head, fixed_blobs, recursive=recursive)
 
         if existing is None:
             try:
@@ -175,6 +228,8 @@ class SourceFix:
                 if error.status != 422 or (existing := self._existing_pull(branch, default)) is None:
                     raise
         self._use_number(existing)
+        if llm_patch:
+            return self._review(head)
         if not self.auto_merge:
             return self.result('open', 'Pull request ready for review.')
         return self._merge(head, repo.get('allow_auto_merge') is True)
@@ -188,19 +243,20 @@ class SourceFix:
                 return None
             raise
 
-    def _tree(self, commit):
+    def _tree(self, commit, *, recursive=False):
         obj = self.github.request('/git/commits/' + commit)
         tree_sha = git_sha(obj['tree']['sha'])
-        tree = self.github.request('/git/trees/' + tree_sha)
+        path = '/git/trees/' + tree_sha
+        tree = self.github.request(path, query={'recursive': 1}) if recursive else self.github.request(path)
         if tree.get('truncated'):
             raise GitHubError('GitHub returned a truncated repository tree.')
         return tree_sha, {entry['path']: entry for entry in tree['tree']}
 
     @staticmethod
-    def _manifest_blob(entries, file):
+    def _regular_blob(entries, file):
         entry = entries.get(file, {})
         if entry.get('type') != 'blob' or entry.get('mode') not in ('100644', '100755'):
-            raise GitHubError('The repository is missing a regular npm manifest.')
+            raise GitHubError('The repository is missing a regular file from the verified release.')
         return git_sha(entry['sha'])
 
     @staticmethod
@@ -227,14 +283,36 @@ class SourceFix:
             raise GitHubError('GitHub returned an invalid pull request number.')
         self.number = number
 
-    def _verify_branch(self, base, head, fixed_blobs):
+    def _verify_branch(self, base, head, fixed_blobs, *, recursive):
         diff = self.github.request(f'/compare/{base}...{head}')
         if (diff['ahead_by'] != 1 or not diff['files']
-                or any(file['filename'] not in FILES or file['status'] != 'modified' for file in diff['files'])):
+                or any(file['filename'] not in fixed_blobs or file['status'] != 'modified' for file in diff['files'])):
             raise GitHubError('The fix branch contains unexpected changes.')
-        _, entries = self._tree(head)
-        if any(self._manifest_blob(entries, file) != fixed_blobs[file] for file in FILES):
+        _, entries = self._tree(head, recursive=recursive)
+        if any(self._regular_blob(entries, file) != sha for file, sha in fixed_blobs.items()):
             raise GitHubError('The fix branch does not match the verified release.')
+
+    def _review(self, head):
+        request = self.github.request
+        pull = request(f'/pulls/{self.number}')
+        if pull['state'] == 'closed':
+            return self.result('closed', 'The review pull request is closed.')
+        if pull['head']['sha'] != head:
+            raise GitHubError('The review pull request head changed.')
+        path = f'/issues/{self.number}/labels'
+        try:
+            request(path, method='POST', body={'labels': REVIEW_LABELS})
+        except GitHubError as error:
+            if error.status not in (404, 422):
+                raise
+            for name in REVIEW_LABELS:
+                try:
+                    request('/labels', method='POST', body={'name': name, 'color': 'bfdadc'})
+                except GitHubError as creation_error:
+                    if creation_error.status != 422:
+                        raise
+            request(path, method='POST', body={'labels': REVIEW_LABELS})
+        return self.result('open', 'LLM patch ready for human review.')
 
     def _merge(self, head, allow_auto_merge):
         path = f'/pulls/{self.number}'

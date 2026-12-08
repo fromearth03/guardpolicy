@@ -10,7 +10,7 @@ Run the checks with:
 
 ```bash
 bash scripts/build-core.sh
-bash scripts/test-core.sh            # 38 JUnit tests, assertions enabled
+bash scripts/test-core.sh            # JUnit with assertions enabled
 python3 -m unittest discover -s tests
 ```
 
@@ -23,7 +23,7 @@ Where: `docs/uml.md`.
 
 How: Mermaid diagrams written from the code.
 
-- Section 1 is the model package: the DTO records and the five ADTs.
+- Section 1 is the model package, including the immutable `LlmPatch` ADT.
 - Section 2 is the agent structure: `AgentSupervisor`, `ProjectAgentWorker`, the queue,
   `WebhookServer`, `PythonTools`, `CommandContext` and `DecisionLog`.
 - Section 3 is the `AgentCommand` hierarchy and its mapping from `Engine.Action`.
@@ -109,6 +109,7 @@ How, by partition and boundary:
 | Policy parsing | valid, syntax error, lexical error, unknown field, duplicate name, no rules, 48 versus 49 nested `NOT` operators, 10,000 operators | `EngineRecoveryTest.java:19, 34, 40, 48` |
 | Policy evaluation | safe versus suppressed deployment, rollback with and without a candidate | `EngineRecoveryTest.java:59` |
 | Deployment thresholds | the adjacent doubles below and above CVSS 7, CVSS 9 and EPSS 0.7, plus each exact threshold | `DeploymentPolicyBoundaryTest` |
+| LLM repair | repair predicates, denied deployment, source path partitions, UTF-8 size and file count limits, retest outcomes and persistent review restriction | [LLM repair partitions](test-first/llm-repair.txt) |
 | Release flow | healthy commit, failed health check, lost coverage, remaining findings, incomplete scan, webhook that matches or does not match | `ReleaseFlowTest.java:30, 42, 54, 67, 87, 112` |
 | Agent | concurrent producers, stale telemetry, scan failure, signed webhook, wrong repository, duplicate delivery | `AgentSupervisorTest.java:27, 72, 96, 109` |
 | Concurrent webhook dispatch | 16 simultaneous deliveries per round over 10 rounds, repeated delivery IDs and payloads, altered metadata, distinct alert numbers | `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce` |
@@ -255,6 +256,7 @@ The AF and RI are in the class comment, and `checkRep()` is a private method.
 | `AdvisoryRegistry` | latest advisory evidence for each ID | each key equals the advisory's ID; no null entries | `AdvisoryRegistry.java:20` |
 | `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:42` |
 | `ReleaseHistory` | releases in staging order with an active release and a rollback target | names unique and nonblank; active is in the list; the rollback target is before the active release | `ReleaseHistory.java:30` |
+| `LlmPatch` | source replacements, model, upgrade and test evidence | nonblank identifiers, one to five allowed source paths, and up to 64 KiB of UTF-8 content | `LlmPatch.checkRep` |
 | `CommandContext` | evidence and actions for one decision, plus the release transaction during staging | approved dependencies are affected, evidence is nonnull, and promotion has a complete clean scan | `CommandContext.java` |
 | `ProjectAgentWorker` | current project health and a queue of pending decisions | absolute normalized project and at most 256 entries, each with one input for that project | `ProjectAgentWorker.java` |
 | `DecisionLog` | all decisions published in the run, in order | normalized absolute file path with a parent and no null decision entries | `DecisionLog.java` |
@@ -296,6 +298,7 @@ that the ADT is unchanged. It then tries to modify what comes out and expects
 | `DependencyGraph` | `DependencyGraphTest.java:42` | nodes, adjacency lists and roots are copied; the returned path is immutable |
 | `DependencyInventory` | `ModelTest.java:25` | returned maps and sets are immutable snapshots |
 | `ReleaseHistory` | `ModelTest.java:108` | `releases()` snapshot is immutable and does not follow later changes |
+| `LlmPatch` | `LlmPatchTest` | constructor and accessor preserve an immutable snapshot of the source map |
 | `AdvisoryRegistry` | `ModelTest.java:148` | `snapshot()` is immutable and does not follow later writes; the batch passed to `registerAll` is copied |
 | `ProjectSecurityState` | `ModelTest.java:94` | only immutable `ScanEvent` values leave the class |
 | `Engine.ParseResult`, `Engine.Result`, `Engine.Event` | `EngineRecoveryTest.java:19` (`errors().clear()` rejected) | diagnostics are an immutable copy |
@@ -490,14 +493,17 @@ How the data is executed:
    `Engine.Event`. The event includes CVE, package, CVSS, EPSS, exploitation flags,
    release evidence such as `tests_passed`, and the `source_review`,
    `source_score`, and `source_corroborated` fields. Older dependency telemetry
-   receives defaults of false, zero, and zero for those source fields.
+   receives defaults of false, zero, and zero for those source fields. The repair
+   flags `major_upgrade`, `llm_available`, `llm_patch`, and `llm_patch_verified`
+   default to false.
 2. `Policy.evaluate` (`Engine.java:198`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
    removed unless the dependency is affected, a patch exists and the scan is complete;
    `deploy_patch` is removed unless tests, health, verification and scan evidence are all
-   true and no blocking action takes priority. `open_fix_pr` requires `deploy_patch` in
-   the same evaluation. `rollback` is removed if no candidate is deployed. Each
+   true and no blocking action takes priority. The engine denies `deploy_patch`
+   for LLM patches. `open_fix_pr` requires a deployable patch or verified LLM
+   evidence. `rollback` is removed if no candidate is deployed. Each
    removal adds a reason to `suppressed`.
 4. `CommandContext.execute` (`CommandContext.java:61`) maps each remaining action to an
    `AgentCommand` through `AgentCommand.from` and calls `execute`. The sealed command
@@ -520,6 +526,11 @@ How the data is executed:
    `Decision.sourceReview` carries a `SourceReview` record that copies its JSON
    tree when callers supply or retrieve it. The decision log
    records successful imports and provides run-ID deduplication after restart.
+7. Rules 13 through 15 govern automated source repair. Rule 13 requests
+   `llm_repair` after a failed staged test. Rule 14 requests a review PR and manual
+   review for a verified repair. Rule 15 blocks a failed repair and requests
+   manual review. Rule 07 handles verified ordinary deployment.
+   [LLM repair flow](llm-repair.md)
 
 Why it satisfies the concept: the rules are values that the program builds, validates
 (schema, types, ranges, size limits) and interprets. The safety invariants are enforced in

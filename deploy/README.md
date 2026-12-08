@@ -1,6 +1,6 @@
 # GuardPolicy live deployment demo
 
-The shop starts on lodash 4.17.20. The updater picks a published same-major version with no matching OSV advisories and verifies the entire installed candidate before promoting it. The [standalone demo app](demo-app/) includes the pinned manifest, lockfile, test and Dependabot configuration. [OSV advisory GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm)
+The shop starts on lodash 4.17.20 and marked 2.1.3. The updater checks published same-major versions against OSV first, and verifies the entire installed candidate before promotion or review. The [standalone demo app](demo-app/) includes its pinned manifest, lockfile, test and Dependabot configuration. [OSV advisory GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm)
 
 ## Configure the app repository and VM
 
@@ -37,6 +37,8 @@ chmod 600 .env
 ```
 
 For an existing installation, check that `GP_REPO` points to the app repository. Add or update `GP_AUTO_MERGE=1` in `.env` for the demo. Set it to `0` to open PRs for review. For token rotation, write to the existing file as above or recreate the agent after replacing the file. The running container reads the bind-mounted token from disk for every GitHub API request.
+
+To enable LLM repair, put the Gemini key in `secrets/gemini-api-key` with file mode `600`. The installer creates an empty file when the key is absent. Compose mounts it read-only in `gp-agent`. Set `GP_LLM_MODELS` and `GP_LLM_DAILY_CAP` in `.env` to override the model order and daily attempt cap. [Configuration defaults](../docs/llm-repair.md#configuration)
 
 ## Build and start the kit
 
@@ -94,6 +96,8 @@ After successful promotion, `open_fix_pr` sends the two promoted npm files to a 
 
 With `GP_AUTO_MERGE=1`, the agent tries to squash-merge when GitHub computes mergeability. If required checks are still pending and the app repository supports auto-merge, GitHub can complete the queued squash merge. The decision log under `state/reports/` and the dashboard **Remediation > Source fix** step record the PR link and the state at decision time. A failed source write leaves the verified live release active.
 
+For a fresh baseline with marked 2.1.3, a verified major upgrade can break the product-description test. A successful LLM repair opens a PR titled **LLM patch, needs review**, keeps the baseline active, and waits for human review even with `GP_AUTO_MERGE=1`. The ordinary promotion and rollback walkthrough applies to a baseline whose staged dependency updates pass without a source repair. [LLM repair demo](../docs/llm-repair.md#demo)
+
 ```bash
 docker compose --env-file .env -f deploy/compose.yml exec -T agent deploy/bin/status.sh
 curl -fsS http://127.0.0.1:18080/health
@@ -149,7 +153,7 @@ Set up the VM's `.env` and secret files before the first workflow run. Push the 
 
 ## Local proof and teardown
 
-From the worktree root, run `bash deploy/local/proof.sh` against a free `gp-` Docker namespace. It builds the local images and exercises live OSV, npm, promotion and rollback through a local Smee-compatible relay. It writes evidence to `deploy/evidence/`. The fake GitHub HTTP server in `tests/test_github_automation.py` covers PR and hook operations without VM credentials.
+From the worktree root, run `bash deploy/local/proof.sh` against a free `gp-` Docker namespace. It builds the local images and seeds a compatible marked version so the proof exercises the lodash update, promotion and rollback through a local Smee-compatible relay. It writes evidence to `deploy/evidence/`. The Python tests cover GitHub and Gemini operations with fakes.
 
 To tear down the VM demo, first remove its app repository webhook. Export evidence you want to retain, then remove the named Compose services, their network and the demo images.
 

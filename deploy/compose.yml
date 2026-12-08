@@ -34,6 +34,8 @@ services:
       GP_SCAN_INTERVAL: ${GP_SCAN_INTERVAL:-300}
       GP_DELAY_FIRST_SCAN: ${GP_DELAY_FIRST_SCAN:-1}
       GP_AUTO_MERGE: ${GP_AUTO_MERGE:-1}
+      GP_LLM_MODELS: ${GP_LLM_MODELS:-gemini-3.8-flash,gemini-3-flash-preview,gemini-2.5-flash}
+      GP_LLM_DAILY_CAP: ${GP_LLM_DAILY_CAP:-20}
       GP_HOOK_SYNC: ${GP_HOOK_SYNC:-1}
       GP_WEBHOOK_ID: ${GP_WEBHOOK_ID:-}
       TINI_KILL_PROCESS_GROUP: '1'
@@ -41,6 +43,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${GP_ROOT}/state:/state
       - ${GP_ROOT}/secrets/webhook-secret:/run/secrets/webhook-secret:ro
+      - ${GP_ROOT}/secrets/gemini-api-key:/run/secrets/gemini-api-key:ro
       - type: bind
         source: ${GP_ROOT}/secrets/github-token
         target: /run/secrets/github-token

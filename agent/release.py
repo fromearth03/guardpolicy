@@ -11,6 +11,14 @@ import uuid
 
 from .controller import check_candidate, scan, write_report
 
+REVIEW_ONLY = '.llm-review-only'
+
+
+def require_deployable(candidate):
+    """Reject a candidate that has been marked for LLM patch review."""
+    if os.path.lexists(candidate / REVIEW_ONLY):
+        raise ValueError('LLM patch requires human review before deployment.')
+
 
 def _link(pointer, target):
     temporary = pointer.with_name('.active-' + uuid.uuid4().hex)
@@ -60,6 +68,8 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
     """Scan and check a staged release, then atomically update the active pointer."""
     config = json.loads(checks.read_text())
     with locked_release(store, name, expected_active) as (active, prior, candidate):
+        require_deployable(candidate)
+
         def inventory_path(release):
             if inventory_subdir is None:
                 return release

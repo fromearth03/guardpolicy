@@ -2,8 +2,10 @@ package security.agent;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.Set;
 import security.model.Dependency;
+import security.model.LlmPatch;
 import security.model.ScanEvent;
 
 /** Sandbox operations. Implementations shared by workers must support independent projects concurrently. */
@@ -34,6 +36,32 @@ public interface RemediationTool {
          * Postcondition: the transaction is unchanged.
          */
         Path inventoryPath();
+
+        /**
+         * Reports whether the candidate includes a cross-major update.
+         * @return true if the staged plan includes a newer major version
+         * Postcondition: the transaction is unchanged.
+         */
+        default boolean majorUpgrade() { return false; }
+
+        /**
+         * Reports whether the transaction can request source repair for the isolated test hook.
+         * @return true if this transaction can request a proposal
+         * Postcondition: the transaction is unchanged.
+         */
+        default boolean llmAvailable() { return false; }
+
+        /**
+         * Requests and stages one source repair without executing candidate code.
+         * @param testOutput captured output from the failed isolated test
+         * @return applied proposal, or empty when no proposal was applied
+         * @throws IOException if the repair operation fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: the baseline remains active and any repaired candidate is review-only.
+         */
+        default Optional<LlmPatch> llmRepair(String testOutput) throws IOException, InterruptedException {
+            return Optional.empty();
+        }
 
         /**
          * Runs operator-owned tests on the staged candidate.

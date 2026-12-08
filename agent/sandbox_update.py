@@ -59,7 +59,7 @@ def has_advisories(ecosystem, package, version):
     return bool(result.get('vulns') or result.get('next_page_token'))
 
 
-def plan_updates(report, direct_packages, available, lookup=has_advisories):
+def plan_updates(report, direct_packages, available, lookup=has_advisories, *, allow_major_upgrade=False):
     if report['status'] == 'incomplete':
         raise ValueError('The baseline inventory must scan completely before updating')
     installed = {(row['ecosystem'], row['name'], row['version'])
@@ -74,18 +74,19 @@ def plan_updates(report, direct_packages, available, lookup=has_advisories):
         pattern = MAVEN_NAME if ecosystem == 'Maven' else NAME
         if (ecosystem, package_name(ecosystem, name)) not in direct_packages or not pattern.fullmatch(name):
             raise ValueError(f'No direct update adapter is configured for {ecosystem} {name}')
-    plan = partial(_choose_update, available=available, lookup=lookup)
+    plan = partial(_choose_update, available=available, lookup=lookup, allow_major_upgrade=allow_major_upgrade)
     with ThreadPoolExecutor(max_workers=4) as pool:
         return list(pool.map(plan, sorted(groups.items())))
 
 
-def _choose_update(entry, *, available, lookup):
+def _choose_update(entry, *, available, lookup, allow_major_upgrade):
     (ecosystem, name, original), findings = entry
     current = version_key(original)
     if current is None or not any('stage_patch' in item['policy']['actions'] for item in findings):
         raise ValueError(f'No policy-approved update for {name}')
-    listed = {key for finding in findings for version in finding['fixed_versions']
-              if (key := version_key(version)) and key > current and key[0] == current[0]}
+    fixes = {key for finding in findings for version in finding['fixed_versions']
+             if (key := version_key(version)) and key > current}
+    listed = {key for key in fixes if key[0] == current[0]}
     published = {value.removeprefix('v') for value in available(ecosystem, name) if version_key(value)}
     exact_fixes = {value for value in published if version_key(value) in listed}
 
@@ -100,10 +101,22 @@ def _choose_update(entry, *, available, lookup):
                  if version_key(value)[0] == current[0] and version_key(value) >= first_fix}
         versions.extend(sorted(later, key=release_order, reverse=True)[:8])
     candidate = next((version for version in versions if not lookup(ecosystem, name, version)), None)
-    if candidate is None:
-        raise ValueError(f'OSV did not verify an available same-major upgrade for {name}')
-    return {'ecosystem': ecosystem, 'package': name, 'from': original, 'to': candidate,
-            'advisories': sorted({item['id'] for item in findings})}
+    change = {'ecosystem': ecosystem, 'package': name, 'from': original,
+              'advisories': sorted({item['id'] for item in findings})}
+    if candidate is not None:
+        return {**change, 'to': candidate}
+    if allow_major_upgrade:
+        major_fixes = fixes - listed
+        exact = {value for value in published if version_key(value) in major_fixes}
+        first_fix = min(major_fixes) if major_fixes else current
+        later = {value for value in published - exact
+                 if version_key(value)[0] > current[0] and version_key(value) >= first_fix}
+        versions = sorted(exact, key=release_order) + sorted(later, key=release_order, reverse=True)
+        candidate = next((version for version in versions if not lookup(ecosystem, name, version)), None)
+        if candidate is not None:
+            return {**change, 'to': candidate, 'major_upgrade': True}
+        raise ValueError(f'OSV did not verify an available upgrade for {name}')
+    raise ValueError(f'OSV did not verify an available same-major upgrade for {name}')
 
 
 def prepare_sandbox(output: Path):
@@ -152,7 +165,7 @@ def _repair(store, baseline, baseline_scan, name):
                    test_timeout=300, update_evidence={'scope': 'Automatic sandbox updates', 'changes': changes})
 
 
-def stage_sandbox(store, expected_release, baseline_scan):
+def stage_sandbox(store, expected_release, baseline_scan, *, allow_major_upgrade=False):
     """Prepare a sandbox candidate for an external controller without activating it."""
     with (store / '.update.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -160,16 +173,21 @@ def stage_sandbox(store, expected_release, baseline_scan):
         if baseline.name != expected_release:
             raise ValueError('Active release changed before preparing the update')
         name = 'candidate-' + uuid4().hex[:12]
-        return {'candidate': name, 'changes': _stage(baseline, baseline_scan, name)}
+        changes = _stage(baseline, baseline_scan, name, allow_major_upgrade=allow_major_upgrade)
+        if allow_major_upgrade:
+            write_report(baseline.parent / name / 'update-plan.json', changes)
+        return {'candidate': name, 'changes': changes}
 
 
-def _stage(baseline, baseline_scan, name):
+def _stage(baseline, baseline_scan, name, *, allow_major_upgrade=False):
     changes = plan_updates(baseline_scan, direct_dependencies(baseline),
-                           lambda ecosystem, package: available_versions(baseline, ecosystem, package))
+                           lambda ecosystem, package: available_versions(baseline, ecosystem, package),
+                           allow_major_upgrade=allow_major_upgrade)
     if not changes:
         raise ValueError('The sandbox had no matching advisories to repair')
     candidate = baseline.parent / name
     shutil.copytree(baseline, candidate, ignore=ignore_build_outputs)
+    (candidate / 'update-plan.json').unlink(missing_ok=True)
     for item in changes:
         print(f"Updating {item['ecosystem']} {item['package']}: {item['from']} → {item['to']}", file=sys.stderr)
         update_pin(candidate, item['ecosystem'], item['package'], item['to'])
