@@ -2,28 +2,28 @@
   {
     "id": "finding-search",
     "x": 5.63,
-    "y": 30.56,
+    "y": 46.74,
     "width": 19.44,
     "height": 4.14
   },
   {
     "id": "finding-ecosystem",
     "x": 25.63,
-    "y": 30.56,
+    "y": 46.74,
     "width": 9.86,
     "height": 4
   },
   {
     "id": "finding-severity",
     "x": 36.04,
-    "y": 30.56,
+    "y": 46.74,
     "width": 8.75,
     "height": 4
   },
   {
     "id": "finding-count",
-    "x": 80.92,
-    "y": 31.51,
+    "x": 79.88,
+    "y": 47.69,
     "width": 13.45,
     "height": 2.24
   }

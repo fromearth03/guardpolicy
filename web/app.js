@@ -670,7 +670,7 @@ function repairStep(release) {
   const state = attempts.some(attempt => attempt.outcome === 'ok') ? 'Recorded'
     : attempts.some(attempt => attempt.model) ? 'Failed' : 'Skipped';
   const summary = unavailable || (attempts.length ? 'Recorded repair attempts' : 'No model requests recorded.');
-  const row = step('LLM repair', state, summary, release.timestamp);
+  const row = step('Code repair', state, summary, release.timestamp);
   if (attempts.length) row.querySelector('.step-body').append(attemptList(attempts));
   return [row];
 }
@@ -848,11 +848,18 @@ function renderAgentTimeline() {
   const target = $('agent-events');
   target.replaceChildren();
   $('agent-more').hidden = true;
+  const emptyRow = text => {
+    const row = element('tr');
+    const cell = element('td', text, 'empty');
+    cell.colSpan = 5;
+    row.append(cell);
+    return row;
+  };
   if (!decisions?.length) {
     $('agent-summary').textContent = failed ? 'Unable to load decision log.'
       : decisions ? 'The decision log is empty.' : 'No Java decision log found.';
-    target.append(element('li', decisions || failed ? 'Agent decisions will appear here when available.'
-      : 'Start a Java agent or set GUARDPOLICY_AGENT_LOG to its --log file.', 'empty'));
+    target.append(emptyRow(decisions || failed ? 'Agent decisions will appear here when available.'
+      : 'Start a Java agent or set GUARDPOLICY_AGENT_LOG to its --log file.'));
     return;
   }
   const source = $('agent-source').value;
@@ -860,36 +867,31 @@ function renderAgentTimeline() {
   const filtered = decisions.filter(event => (!source || source === event.source) && (!project || project === event.project));
   const visible = filtered.slice(-visibleEvents).reverse();
   $('agent-summary').textContent = `Showing ${visible.length} of ${filtered.length} matching decisions`;
-  if (!visible.length) target.append(element('li', 'No decisions match these filters.', 'empty'));
+  if (!visible.length) target.append(emptyRow('No decisions match these filters.'));
   let routineRun = null;
   for (const event of visible) {
-    const where = `${projectName(event.project)} · ${sourceName(event.source)}`;
     const routine = event.status === 'clean' && !event.matchedRules?.length && !attemptsFrom(event.llmAttempts).length;
     if (routine && routineRun?.project === event.project) {
       routineRun.count += 1;
       routineRun.title.textContent = `${integer.format(routineRun.count)} routine scans, nothing found`;
       continue;
     }
-    if (routine) {
-      const {row} = timelineEvent('Routine scan, nothing found', event.timestamp, where, outcome(event.status), outcomeTone(event.status));
-      routineRun = {count: 1, project: event.project, title: row.querySelector('h3')};
-      target.append(row);
-      continue;
-    }
-    routineRun = null;
-    const {row, body} = timelineEvent(describeDecision(event)[0], event.timestamp,
-      where, outcome(event.status), outcomeTone(event.status));
-    const fields = element('dl', undefined, 'detail-list');
-    fields.append(detailRow('Matched rules', event.matchedRules?.join(', ') || 'None', 'timeline-rules'),
-      detailRow('Actions', event.actions?.map(humanize).join(', ') || 'None', 'timeline-actions'));
-    if (event.activeRelease) fields.append(detailRow('Active release', element('code', event.activeRelease), 'active-release'));
-    if (event.suppressed?.length) fields.append(detailRow('Suppressed reasons', event.suppressed.join(', '), 'timeline-suppressed'));
+    const [title, , tone] = describeDecision(event);
+    const row = markExplanation(element('tr', undefined, 'decision-row'), 'timeline-item', true);
+    row.dataset.tone = tone;
+    const outcomeCell = element('td');
+    const heading = element('span', routine ? 'Routine scan, nothing found' : title, 'decision-title');
+    outcomeCell.append(heading, element('small', `${projectName(event.project)} · ${outcome(event.status)}`, 'secondary'));
+    const notes = element('div', undefined, 'decision-notes');
+    if (event.suppressed?.length) notes.append(element('span', event.suppressed.join('; ')));
     const attempts = attemptsFrom(event.llmAttempts);
-    if (attempts.length) fields.append(detailRow('LLM attempts', attemptList(attempts), 'repair-attempt'));
-    if (event.sourceFix && (attempts.length || event.llmPatchApproved)) {
-      fields.append(detailRow('Patch review', fixStatus(event.sourceFix), 'repair-pr'));
-    }
-    body.append(fields);
+    if (attempts.length) notes.append(element('span', attempts.map(attempt => `${attempt.model}: ${attempt.outcome}`).join(', ')));
+    if (event.sourceFix && (attempts.length || event.llmPatchApproved)) notes.append(fixStatus(event.sourceFix));
+    if (event.actions?.length) notes.append(element('span', 'Actions: ' + event.actions.map(humanize).join(', '), 'secondary'));
+    row.append(cellText(timestamp(event.timestamp), 'nowrap'), cellText(sourceName(event.source), 'secondary'), outcomeCell,
+      cellText(event.matchedRules?.length ? event.matchedRules.map(ruleName).join(' · ') : '–', 'secondary'),
+      cellText(notes.childElementCount ? notes : '–'));
+    routineRun = routine ? {count: 1, project: event.project, title: heading} : null;
     target.append(row);
   }
   $('agent-more').hidden = filtered.length <= visibleEvents;
@@ -918,6 +920,7 @@ function renderAgent() {
     row.append(marker, content);
     return row;
   }));
+  renderAgentStats(decisions);
   renderAgentTimeline();
 }
 
@@ -991,6 +994,7 @@ function renderSource() {
   const {data: review, failed} = evidence.source;
   const list = $('source-list');
   list.replaceChildren();
+  $('source-index').replaceChildren();
   $('source-count').hidden = !review;
   $('source-commit').hidden = !review?.commit;
   $('source-files').hidden = !review?.files;
@@ -1033,12 +1037,26 @@ function renderSource() {
     }
     return;
   }
-  for (const item of [...functions].sort((a, b) => b.probability - a.probability)) {
+  const index = $('source-index');
+  const sorted = [...functions].sort((a, b) => b.probability - a.probability);
+  const show = (item, flaggedFunction, button) => {
+    list.replaceChildren(functionCard(item, flaggedFunction, review.threshold));
+    for (const node of index.querySelectorAll('button')) node.setAttribute('aria-pressed', String(node === button));
+  };
+  index.replaceChildren(...sorted.map((item, position) => {
     const flaggedFunction = Number.isFinite(review.threshold) && Number.isFinite(item.probability)
       ? item.probability >= review.threshold
       : review.findings.some(finding => finding.file === item.file && finding.line >= item.start && finding.line <= item.end);
-    list.append(functionCard(item, flaggedFunction, review.threshold));
-  }
+    const entry = element('li');
+    const button = element('button', undefined, 'source-entry');
+    button.type = 'button';
+    button.dataset.flagged = String(flaggedFunction);
+    button.append(element('strong', item.name || item.file), element('span', `${item.file}:${item.start}`, 'secondary'), scoreCell(item.probability));
+    button.addEventListener('click', () => show(item, flaggedFunction, button));
+    entry.append(button);
+    if (position === 0) queueMicrotask(() => show(item, flaggedFunction, button));
+    return entry;
+  }));
 }
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -1200,9 +1218,9 @@ function renderStory() {
   const attempts = attemptsFrom(release.llm_attempts);
   if (release.llm_patch || attempts.length) {
     const ok = successfulAttempt(attempts);
-    steps.append(storyStep('AI code repair', ok
+    steps.append(storyStep('Code repair', ok
       ? `${ok.model} wrote the fix in ${seconds(ok.elapsed_seconds)}${release.llm_patch_verified ? ', tests passed again' : ''}`
-      : `No model produced a valid fix after ${plural(attempts.length, 'attempt')}`, ok ? 'ai' : 'warn'));
+      : `No model produced a valid fix after ${plural(attempts.length, 'attempt')}`, ok ? 'good' : 'warn'));
   }
   if (release.source_fix) {
     const review = element('span');
@@ -1317,6 +1335,81 @@ function renderResolved() {
     : [element('li', release ? 'The current release did not remove any advisories.' : 'No release evidence yet.', 'empty')]));
 }
 
+
+function cellText(value, className) {
+  const cell = element('td', undefined, className);
+  appendValue(cell, value ?? '–');
+  return cell;
+}
+
+function renderFindingsExtras() {
+  const report = evidence.scan.data;
+  const strip = $('findings-strip');
+  const rows = $('package-rows');
+  if (!report) {
+    strip.replaceChildren(element('p', 'Waiting for a dependency scan.', 'empty'));
+    rows.replaceChildren();
+    $('packages-summary').textContent = 'No inventory yet.';
+    return;
+  }
+  const findings = report.findings;
+  const counts = new Map(severityBands.map(([key]) => [key, 0]));
+  for (const item of findings) counts.set(severityOf(item.cvss), counts.get(severityOf(item.cvss)) + 1);
+  const head = element('div', undefined, 'strip-head');
+  head.append(element('strong', findings.length ? plural(findings.length, 'open advisory', 'open advisories') : 'No open advisories'),
+    element('span', `${plural(report.checked_packages, 'package')} checked · ${dateLabel(report.timestamp)}`, 'secondary'));
+  const bar = element('div', undefined, 'severity-strip');
+  const legend = element('div', undefined, 'strip-legend');
+  for (const [key, name] of severityBands) {
+    const count = counts.get(key);
+    if (findings.length && count) {
+      const part = element('span', undefined, 'strip-part');
+      part.dataset.tone = key;
+      part.style.flexGrow = String(count);
+      bar.append(part);
+    }
+    const label = element('span', undefined, 'strip-label');
+    label.dataset.tone = key;
+    label.append(element('b', integer.format(count)), ' ' + name);
+    legend.append(label);
+  }
+  if (!findings.length) bar.classList.add('is-empty');
+  strip.replaceChildren(head, bar, legend);
+
+  const open = new Map();
+  for (const item of findings) {
+    const key = `${item.ecosystem}:${item.package}`;
+    open.set(key, (open.get(key) || 0) + 1);
+  }
+  const dependencies = [...report.inventory.dependencies]
+    .sort((a, b) => (open.get(`${b.ecosystem}:${b.name}`) || 0) - (open.get(`${a.ecosystem}:${a.name}`) || 0) || String(a.name).localeCompare(String(b.name)));
+  $('packages-summary').textContent = `${plural(dependencies.length, 'package')} in ${plural(report.inventory.manifests.length, 'manifest')}`;
+  rows.replaceChildren(...dependencies.map(dependency => {
+    const row = element('tr');
+    const count = open.get(`${dependency.ecosystem}:${dependency.name}`) || 0;
+    const risk = element('span', count ? plural(count, 'advisory', 'advisories') : 'None', count ? 'risk-count' : 'secondary');
+    row.append(cellText(element('strong', dependency.name)), cellText(element('code', dependency.version || '–')),
+      cellText(nameOf(dependency.ecosystem), 'secondary'), cellText(dependency.manifest || '–', 'secondary'), cellText(risk));
+    return row;
+  }));
+}
+
+function renderAgentStats(decisions) {
+  const list = decisions || [];
+  const count = status => list.filter(decision => decision.status === status).length;
+  const last = recordedDate(list.at(-1)?.timestamp);
+  const stats = [
+    ['Decisions', integer.format(list.length)], ['Deployed', integer.format(count('promoted'))],
+    ['Held back', integer.format(count('blocked'))], ['Rolled back', integer.format(count('rolled_back'))],
+    ['Last decision', last ? relativeDate(last) : '–'],
+  ];
+  $('agent-stats').replaceChildren(...stats.map(([label, value]) => {
+    const node = element('div', undefined, 'mini-stat');
+    node.append(element('span', label), element('strong', value));
+    return node;
+  }));
+}
+
 const endpoints = {
   scan: '/api/report', release: '/api/release', health: '/api/health',
   alert: '/api/alert', agent: '/api/agent-log', source: '/api/source-review',
@@ -1354,6 +1447,7 @@ async function refresh(manual = false) {
   try {
     const changed = new Set(await Promise.all(Object.entries(endpoints).map(([key, path]) => loadEvidence(key, path))));
     if (changed.has('scan')) renderScan();
+    if (changed.has('scan')) renderFindingsExtras();
     if (changed.has('scan') || changed.has('release') || changed.has('alert')) renderRemediation();
     if (changed.has('alert')) renderAlert();
     if (changed.has('agent')) renderAgent();

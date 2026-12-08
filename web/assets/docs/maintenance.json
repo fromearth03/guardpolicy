@@ -1,37 +1,9 @@
 [
   {
-    "id": "llm-status",
-    "x": 88.24,
-    "y": 30.67,
-    "width": 5.1,
-    "height": 2.53
-  },
-  {
-    "id": "repair-cap",
-    "x": 35.42,
-    "y": 34.2,
-    "width": 28.13,
-    "height": 5.92
-  },
-  {
-    "id": "repair-cooldown",
-    "x": 65.21,
-    "y": 34.2,
-    "width": 28.13,
-    "height": 5.92
-  },
-  {
     "id": "repair-pr",
-    "x": 5.63,
-    "y": 40.12,
-    "width": 28.13,
-    "height": 5.92
-  },
-  {
-    "id": "changes",
-    "x": 56.98,
-    "y": 57.51,
-    "width": 38.09,
-    "height": 33.54
+    "x": 31.92,
+    "y": 80.85,
+    "width": 2.5,
+    "height": 2
   }
 ]

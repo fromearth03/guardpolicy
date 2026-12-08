@@ -87,7 +87,7 @@
           <article class="panel stat" data-explain="severity-kpi" tabindex="0"><div class="stat-label"><span>Critical / High</span><svg class="icon stat-risk" aria-hidden="true"><use href="#i-alert"/></svg></div><strong id="urgent-count">…</strong><small id="urgent">Flagged for urgent review</small></article>
           <article class="panel stat" data-explain="active-release" tabindex="0"><div class="stat-label"><span>Active release</span><svg class="icon" aria-hidden="true"><use href="#i-remediation"/></svg></div><strong id="active-state" class="state-value mono">Checking</strong><small id="active-detail"></small></article>
           <article class="panel stat" data-explain="last-scan" tabindex="0"><div class="stat-label"><span>Last scan</span><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></div><strong id="scan-time" class="state-value">Checking</strong><small id="scan-absolute"></small></article>
-          <article class="panel stat" data-explain="llm-status" tabindex="0"><div class="stat-label"><span>LLM repair</span><svg class="icon" aria-hidden="true"><use href="#i-agent"/></svg></div><strong id="llm-state" class="state-value">Checking</strong><small id="llm-detail"></small></article>
+          <article class="panel stat" data-explain="llm-status" tabindex="0"><div class="stat-label"><span>Code repair</span><svg class="icon" aria-hidden="true"><use href="#i-agent"/></svg></div><strong id="llm-state" class="state-value">Checking</strong><small id="llm-detail"></small></article>
         </div>
         <div class="stats stats-secondary" aria-label="Scan and service metrics">
           <article class="panel stat" data-explain="packages" tabindex="0"><div class="stat-label"><span>Packages scanned</span><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg></div><strong id="packages">…</strong><small id="ecosystem-count">Resolved inventory</small></article>
@@ -112,6 +112,7 @@
         </div>
       </section>
       <section id="page-findings" data-page="findings" aria-label="Advisory findings" hidden>
+        <div id="findings-strip" class="panel findings-strip" data-explain="findings-strip" tabindex="0"></div>
         <div class="panel findings" data-explain="findings-table" tabindex="0">
           <div class="table-head">
             <div class="controls">
@@ -138,6 +139,10 @@
             </table>
           </div>
         </div>
+        <section class="panel card packages" aria-labelledby="packages-title" data-explain="packages-table" tabindex="0">
+          <div class="card-header"><h2 id="packages-title">Installed packages</h2><p id="packages-summary" class="secondary">Loading inventory…</p></div>
+          <div class="table-scroll data-scroll"><table class="data-table"><thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Ecosystem</th><th scope="col">Manifest</th><th scope="col">Open advisories</th></tr></thead><tbody id="package-rows"></tbody></table></div>
+        </section>
         <section class="panel card resolved" aria-labelledby="resolved-title" data-explain="resolved" tabindex="0">
           <div class="card-header section-header"><div><h2 id="resolved-title">Fixed by the current release</h2><p id="resolved-detail" class="secondary"></p></div><span id="resolved-count" class="badge" data-tone="good">0</span></div>
           <ul id="resolved-list" class="resolved-list"><li class="empty">Loading release evidence…</li></ul>
@@ -145,28 +150,21 @@
       </section>
 
       <section id="page-remediation" data-page="remediation" aria-label="Maintenance" hidden>
-        <section class="panel card repair-card" aria-labelledby="repair-title" data-explain="repair-card" tabindex="0">
-          <div class="card-header section-header"><h2 id="repair-title">LLM repair and review</h2><span id="repair-status" class="badge" data-explain="llm-status" tabindex="0">Loading</span></div>
-          <dl id="repair-details" class="detail-list"></dl>
-          <ul id="repair-attempts" class="attempts" hidden></ul>
+        <section class="panel card pipeline-card" aria-labelledby="pipeline-title" data-explain="pipeline" tabindex="0">
+          <div class="card-header section-header"><div><h2 id="pipeline-title">Release pipeline</h2><p id="release-status" class="secondary" role="status">Loading release evidence…</p></div><span id="release-badge" data-explain="release-status" tabindex="0" class="badge" hidden></span></div>
+          <ol id="pipeline" class="pipeline"></ol>
         </section>
         <div class="remediation-grid">
+          <section class="panel card changes-card" aria-labelledby="changes-title" data-explain="changes" tabindex="0">
+            <div class="card-header"><h2 id="changes-title">Version changes</h2><p id="changes-summary" class="secondary">Loading dependency changes…</p></div>
+            <ul id="release-changes" class="update-list"></ul>
+            <div id="release-advisories"></div>
+          </section>
           <div class="remediation-side">
-            <section class="panel card pipeline-card" aria-labelledby="pipeline-title" data-explain="pipeline" tabindex="0">
-              <div class="card-header section-header"><div><h2 id="pipeline-title">Latest fix pipeline</h2><p id="release-status" class="secondary" role="status">Loading release evidence…</p></div><span id="release-badge" data-explain="release-status" tabindex="0" class="badge" hidden></span></div>
-              <ol id="pipeline" class="pipeline"></ol>
-            </section>
             <section class="panel card" aria-labelledby="checks-title" data-explain="checks" tabindex="0">
               <div class="card-header"><h2 id="checks-title">Scan checks</h2><p id="checks-status" class="secondary" role="status">Loading scan evidence…</p></div>
               <dl id="checks" class="detail-list"></dl>
               <div id="warnings" class="notice" hidden><h3>Coverage and feed notices</h3><ul id="warning-list"></ul></div>
-            </section>
-          </div>
-          <div class="remediation-side">
-            <section class="panel card changes-card" aria-labelledby="changes-title" data-explain="changes" tabindex="0">
-              <div class="card-header"><h2 id="changes-title">Version changes</h2><p id="changes-summary" class="secondary">Loading dependency changes…</p></div>
-              <ul id="release-changes" class="update-list"></ul>
-              <div id="release-advisories"></div>
             </section>
             <section class="panel card" aria-labelledby="alert-title" data-explain="alert" tabindex="0">
               <div class="card-header"><h2 id="alert-title">Latest pushed alert</h2><p id="alert-status" class="secondary" role="status">Loading pushed alert…</p></div>
@@ -174,20 +172,26 @@
             </section>
           </div>
         </div>
+        <section class="panel card repair-card" aria-labelledby="repair-title" data-explain="repair-card" tabindex="0">
+          <div class="card-header section-header"><h2 id="repair-title">Code repair attempts</h2><span id="repair-status" class="badge" data-explain="llm-status" tabindex="0">Loading</span></div>
+          <dl id="repair-details" class="detail-list"></dl>
+          <ul id="repair-attempts" class="attempts" hidden></ul>
+        </section>
       </section>
 
       <section id="page-agent" data-page="agent" aria-label="Agent" hidden>
+        <div id="agent-stats" class="mini-stats" data-explain="agent-stats" tabindex="0"></div>
         <div class="agent-grid">
           <section class="panel card" aria-labelledby="events-title" data-explain="timeline" tabindex="0">
             <div class="card-header section-header">
-              <div><h2 id="events-title">Decision timeline</h2><p id="agent-summary" class="secondary" role="status">Loading agent decisions…</p></div>
+              <div><h2 id="events-title">Decision log</h2><p id="agent-summary" class="secondary" role="status">Loading agent decisions…</p></div>
               <div class="controls agent-controls">
                 <label><span class="sr-only">Filter decisions by source</span><select id="agent-source" data-explain="filter-source"><option value="">All sources</option><option value="SCHEDULE">Schedule</option><option value="WEBHOOK">Webhook</option></select></label>
                 <label><span class="sr-only">Filter decisions by project</span><select id="agent-project" data-explain="filter-project"><option value="">All projects</option></select></label>
               </div>
             </div>
             <p id="agent-notice" class="notice" role="status" hidden></p>
-            <ol id="agent-events" class="timeline"></ol>
+            <div class="table-scroll data-scroll"><table class="data-table decisions-table"><thead><tr><th scope="col">When</th><th scope="col">Trigger</th><th scope="col">Outcome</th><th scope="col">Policy rules</th><th scope="col">Notes</th></tr></thead><tbody id="agent-events"></tbody></table></div>
             <button id="agent-more" data-explain="agent-more" class="button" type="button" hidden>Show more decisions</button>
           </section>
           <section class="panel card workers" aria-labelledby="workers-title" data-explain="workers" tabindex="0">
@@ -211,7 +215,7 @@
           </details>
           <p id="source-empty" class="empty" hidden></p>
           <ul id="source-skipped" class="source-skipped" hidden></ul>
-          <div id="source-list" class="source-list"></div>
+          <div class="source-split"><ul id="source-index" class="source-index" aria-label="Reviewed functions" data-explain="source-index"></ul><div id="source-list" class="source-list"></div></div>
         </section>
       </section>
     </div>
