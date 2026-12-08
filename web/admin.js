@@ -444,7 +444,7 @@ byId('sign-out').addEventListener('click', async () => {
 async function start() {
   const error = new URLSearchParams(location.search).get('error');
   if (error) {
-    message(error === 'not_allowed' ? 'This GitHub account is not on the list of people who may change settings.'
+    message(error === 'not_allowed' ? 'This GitHub account does not have write access to the project repository, so it cannot change settings.'
       : 'GitHub sign-in did not complete. Try again.');
     history.replaceState(null, '', location.pathname + location.hash);
   }
@@ -455,7 +455,7 @@ async function start() {
     return;
   }
   if (!session.enabled) { showGate('GitHub sign-in is not configured on this server yet.', true); return; }
-  if (!session.authenticated) { showGate('Only approved team members can open the settings. The rest of the dashboard stays public and read-only.'); return; }
+  if (!session.authenticated) { showGate(session.repo ? `Anyone with write access to ${session.repo} on GitHub can change settings. The rest of the dashboard stays public and read-only.` : 'Anyone with write access to the project repository on GitHub can change settings. The rest of the dashboard stays public and read-only.'); return; }
   byId('admin-gate').hidden = true;
   byId('admin-app').hidden = false;
   showUser();
