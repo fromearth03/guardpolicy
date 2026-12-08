@@ -154,3 +154,29 @@ The Phase C Python and JUnit regressions were run before production changes.
 They exposed the old model priority and timeout, missing attempt evidence
 and cool-down, unknown policy attribute, and staging of a replacement
 candidate in place of the published one. All API responses use fixtures.
+
+Phase D regression partitions
+
+tests/test_llm_repair.py
+- test_cache_reuses_failure_despite_volatile_test_output. Prime the cache with
+  one fake Gemini request and restart the client. Vary only timings, then vary
+  timings together with ANSI formatting, the temp path, and trailing whitespace.
+  Each variant reuses one cache file and makes zero requests on the second run.
+  The first prompt contains the raw output, and the existing changed-input test
+  still requires a cache miss for a different failure, source, or upgrade.
+- test_daily_cap_counts_failed_attempts_and_survives_restart. Two failed
+  requests fill the cap. With the cool-down disabled, a new client reports one
+  daily_cap_reached entry for uncached input and makes zero requests.
+- test_all_failures_start_persistent_cooldown_and_retry_after_expiry. A new client
+  during the cool-down reports one cooldown entry with the UTC expiry and makes
+  zero additional requests. A request can succeed at expiry.
+
+tests/test_llm_session.py
+- test_release_ready_includes_cooldown_attempt_when_repair_is_unavailable.
+  An active cool-down reaches the Java release protocol on its initial response,
+  without a repair operation or a Gemini request.
+
+Before the fixes, the timing variants made a second request and the three
+blocked paths returned empty attempt lists. The sandbox denied loopback socket
+creation, so these assertion failures and the subsequent passes were verified
+with a temporary in-process transport stub using the same scripted responses.

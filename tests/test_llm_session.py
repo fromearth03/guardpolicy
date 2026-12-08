@@ -16,6 +16,37 @@ from fake_gemini import fake_gemini, patch_response
 
 
 class LlmSessionTest(unittest.TestCase):
+    def test_release_ready_includes_cooldown_attempt_when_repair_is_unavailable(self):
+        candidate = 'candidate-0123456789ab'
+        with TemporaryDirectory() as directory, fake_gemini() as gemini:
+            store = Path(directory).resolve()
+            prior = store / 'versions' / 'baseline'
+            staged = store / 'versions' / candidate
+            prior.mkdir(parents=True)
+            (store / 'active').symlink_to(prior)
+            (staged / 'scan').mkdir(parents=True)
+            (staged / 'update-plan.json').write_text(json.dumps([
+                {'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'},
+            ]))
+            state = store / 'llm-repair'
+            state.mkdir()
+            (state / 'cooldown.json').write_text('{"until": 1800001800}')
+            key = store / 'key'
+            key.write_text('local-fixture-key')
+            config = {'GP_GEMINI_KEY_FILE': str(key), 'GP_GEMINI_BASE_URL': gemini.url,
+                      'NO_PROXY': '127.0.0.1'}
+            replies = StringIO()
+            with patch.dict(os.environ, config, clear=True), redirect_stdout(replies), \
+                    patch('agent.llm_repair.time', return_value=1_800_000_000), \
+                    patch('sys.stdin', StringIO()):
+                release_session(store, candidate, 'baseline', external_checks=True)
+            ready = json.loads(replies.getvalue())
+            self.assertFalse(ready['llm_available'])
+            self.assertEqual([{'outcome': 'cooldown',
+                               'reason': 'Gemini cool-down until 2027-01-15T08:30:00+00:00'}],
+                             ready.get('llm_attempts', []))
+            self.assertEqual([], gemini.requests)
+
     def test_applied_patch_cannot_be_activated_after_session_restart(self):
         baseline = 'baseline'
         candidate = 'candidate-0123456789ab'

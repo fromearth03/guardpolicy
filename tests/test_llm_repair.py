@@ -1,5 +1,6 @@
 """Contract tests for Gemini requests, patch validation, and persistent limits."""
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from io import StringIO
 import json
 import logging
@@ -130,6 +131,9 @@ class GeminiRepairTest(unittest.TestCase):
                 self.assertIn('cool-down', restarted.unavailable_reason)
                 self.assertIsNone(self.propose(restarted))
                 self.assert_models(requests, MODELS[0])
+                until = datetime.fromtimestamp(now + 30 * 60, timezone.utc).isoformat()
+                self.assertEqual([{'outcome': 'cooldown', 'reason': f'Gemini cool-down until {until}'}],
+                                 restarted.attempts)
             with patch('agent.llm_repair.time', return_value=now + 30 * 60):
                 restarted = GeminiRepairClient(state)
                 self.assertTrue(restarted.available)
@@ -199,11 +203,37 @@ class GeminiRepairTest(unittest.TestCase):
                     self.assertIsNotNone(self.propose(client, **change))
                     self.assertEqual(before + 1, len(requests))
 
+    def test_cache_reuses_failure_despite_volatile_test_output(self):
+        first = (f'✖ render markdown (2.866064ms)\n{FAILURE}\n'
+                 '    at render (/tmp/gp-run-x12/server.cjs:7:9)\n'
+                 '  duration_ms: 2.866064\nℹ duration_ms 101.06853\n# duration_ms 101.06853\n')
+        timing_only = first.replace('2.866064', '4.753002').replace('101.06853', '205.731')
+        other_noise = timing_only.replace('render markdown', '\x1b[31mrender markdown\x1b[0m').replace(
+            '/tmp/gp-run-x12/', '/tmp/gp-run-y34/').replace('\n', ' \t\r\n') + '\n'
+        for second in (timing_only, other_noise):
+            with self.subTest(second=second), self.scenario(OK, OK) as (state, requests):
+                original = self.propose(GeminiRepairClient(state), test_output=first)
+                self.assertEqual(FILES, original['files'])
+                self.assert_models(requests, MODELS[0])
+                payload = json.loads(requests.pop()[2])
+                prompt = payload['contents'][0]['parts'][0]['text']
+                evidence = json.loads(prompt.partition(NOTES_END + '\n')[2])
+                self.assertEqual(first, evidence['test_output'])
+                restarted = GeminiRepairClient(state)
+                self.assertEqual(original, self.propose(restarted, test_output=second))
+                self.assertEqual([], requests)
+                self.assertEqual(1, len(list((state / 'cache').glob('*.json'))))
+
     def test_daily_cap_counts_failed_attempts_and_survives_restart(self):
-        with self.scenario((429, {}), (503, {}), OK, cap=2) as (state, requests):
+        with self.scenario((429, {}), (503, {}), OK, cap=2) as (state, requests), \
+                patch.dict(os.environ, {'GP_LLM_COOLDOWN_MINUTES': '0'}):
             self.assertIsNone(self.propose(GeminiRepairClient(state)))
-            self.assertIsNone(self.propose(GeminiRepairClient(state), test_output='Different failure'))
             self.assert_models(requests, *MODELS[:2])
+            requests.clear()
+            restarted = GeminiRepairClient(state)
+            self.assertIsNone(self.propose(restarted, test_output='Different failure'))
+            self.assertEqual([], requests)
+            self.assertEqual([{'outcome': 'daily_cap_reached'}], restarted.attempts)
 
     def test_missing_or_empty_key_disables_gemini(self):
         for key in ('missing', 'empty'):
