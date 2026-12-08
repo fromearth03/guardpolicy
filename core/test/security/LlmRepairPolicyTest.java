@@ -83,7 +83,7 @@ class LlmRepairPolicyTest {
     }
 
     @Test void llmAttributesAreBooleansWithFalseDefaultsForLegacyEvents() {
-        var fields = List.of("major_upgrade", "llm_available", "llm_patch", "llm_patch_verified");
+        var fields = List.of("major_upgrade", "llm_available", "llm_patch", "llm_patch_verified", "llm_patch_approved");
         var legacy = new Engine.Event(deployable());
         for (String field : fields) {
             assertEquals(false, legacy.values().get(field), field);
@@ -91,6 +91,23 @@ class LlmRepairPolicyTest {
             invalid.put(field, "true");
             assertThrows(IllegalArgumentException.class, () -> new Engine.Event(invalid), field);
         }
+    }
+
+    @Test void verifiedApprovedPatchRequiresAllReleaseChecksAndSkipsPublication() throws Exception {
+        var policy = policy();
+        var event = new HashMap<String, Object>(deployable());
+        for (var field : List.of("llm_patch", "llm_patch_verified", "llm_patch_approved")) event.put(field, true);
+        var approved = evaluate(policy, event);
+        assertMatched(approved, "Deploy approved LLM patch");
+        assertTrue(approved.actions().contains(Action.deploy_patch));
+        assertFalse(approved.actions().contains(Action.open_fix_pr));
+        for (var check : List.of("llm_patch_verified", "llm_patch_approved", "tests_passed", "health_ok", "scan_ok")) {
+            event.put(check, false);
+            assertFalse(evaluate(policy, event).actions().contains(Action.deploy_patch), check);
+            event.put(check, true);
+        }
+        event.put("cvss", 9.0);
+        assertFalse(evaluate(policy, event).actions().contains(Action.deploy_patch));
     }
 
     private static Engine.Policy policy() throws Exception {

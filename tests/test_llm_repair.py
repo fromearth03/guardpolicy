@@ -57,10 +57,12 @@ class GeminiRepairTest(unittest.TestCase):
             client = GeminiRepairClient(state)
             self.assertTrue(client.available)
             result = self.propose(client, release_notes=notes)
-            self.assertEqual('gemini-3.8-flash', result['model'])
+            self.assertEqual(('gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-3.8-flash'), client.models)
+            self.assertEqual(60, client.timeout)
+            self.assertEqual('gemini-2.5-flash', result['model'])
             self.assertEqual(FILES, result['files'])
             self.assertEqual('Use the named export.', result['explanation'])
-            self.assert_models(requests, 'gemini-3.8-flash')
+            self.assert_models(requests, 'gemini-2.5-flash')
             _, headers, data = requests[0]
             self.assertEqual(KEY, headers['x-goog-api-key'])
             payload = json.loads(data)
@@ -95,6 +97,44 @@ class GeminiRepairTest(unittest.TestCase):
         with self.scenario((429, {}), (503, {}), (404, {})) as (state, requests):
             self.assertIsNone(self.propose(GeminiRepairClient(state)))
             self.assert_models(requests, *MODELS)
+
+    def test_attempt_evidence_records_each_outcome_without_response_text(self):
+        models = tuple(f'fixture-{i}' for i in range(8))
+        responses = ((*OK, 2), (429, {'error': KEY}), (503, {}), (404, {}), (500, {}),
+                     (200, patch_response('broken ' + KEY)),
+                     (200, patch_response([{'path': 'package.json', 'contents': KEY}])), OK)
+        with self.scenario(*responses, models=models) as (state, requests):
+            with patch.dict(os.environ, {'GP_LLM_TIMEOUT': '1'}):
+                client = GeminiRepairClient(state)
+                self.assertEqual(1, client.timeout)
+                self.assertEqual(models[-1], self.propose(client)['model'])
+            self.assert_models(requests, *models)
+            self.assertEqual(list(models), [attempt['model'] for attempt in client.attempts])
+            self.assertEqual(['timeout', 'http 429', 'http 503', 'http 404', 'http 500',
+                              'invalid_json', 'rejected_patch', 'ok'],
+                             [attempt['outcome'] for attempt in client.attempts])
+            self.assertIn('path', client.attempts[-2]['reason'])
+            self.assertTrue(all(attempt['elapsed_seconds'] >= 0 for attempt in client.attempts))
+            self.assertGreaterEqual(client.attempts[0]['elapsed_seconds'], 0.9)
+            self.assertNotIn(KEY, json.dumps(client.attempts))
+            self.assertNotIn('broken', json.dumps(client.attempts))
+
+    def test_all_failures_start_persistent_cooldown_and_retry_after_expiry(self):
+        with self.scenario((503, {}), OK, models=MODELS[:1]) as (state, requests):
+            now = 1_800_000_000
+            with patch('agent.llm_repair.time', return_value=now):
+                self.assertIsNone(self.propose(GeminiRepairClient(state)))
+            with patch('agent.llm_repair.time', return_value=now + 5 * 60):
+                restarted = GeminiRepairClient(state)
+                self.assertFalse(restarted.available)
+                self.assertIn('cool-down', restarted.unavailable_reason)
+                self.assertIsNone(self.propose(restarted))
+                self.assert_models(requests, MODELS[0])
+            with patch('agent.llm_repair.time', return_value=now + 30 * 60):
+                restarted = GeminiRepairClient(state)
+                self.assertTrue(restarted.available)
+                self.assertIsNotNone(self.propose(restarted))
+                self.assert_models(requests, MODELS[0], MODELS[0])
 
     def test_malformed_http_or_model_json_is_rejected(self):
         for body in (b'{broken', patch_response('{broken'), patch_response('{"files":[]}')):
@@ -139,9 +179,12 @@ class GeminiRepairTest(unittest.TestCase):
 
     def test_cache_reuses_same_input_after_restart_even_at_cap(self):
         with self.scenario(OK, cap=1) as (state, requests):
-            original = self.propose(GeminiRepairClient(state))
+            client = GeminiRepairClient(state)
+            original = self.propose(client)
             self.assertEqual(FILES, original['files'])
-            self.assertEqual(original, self.propose(GeminiRepairClient(state)))
+            restarted = GeminiRepairClient(state)
+            self.assertEqual(original, self.propose(restarted))
+            self.assertEqual(client.attempts, restarted.attempts)
             self.assert_models(requests, MODELS[0])
 
     def test_changed_cache_inputs_make_new_requests(self):

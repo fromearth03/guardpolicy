@@ -8,8 +8,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from agent import source_fix
+from agent import java_tools, source_fix
 from agent.github import GitHubError
+from agent.release import REVIEW_ONLY, require_deployable
 from deploy.bin import control
 
 
@@ -32,6 +33,7 @@ class ReviewGitHub:
         self.files = dict(source)
         self.mergeable_state = mergeable_state
         self.calls = []
+        self.pull = {'number': 7, 'state': 'open', 'merged': False, 'head': {'sha': HEAD}}
 
     def pages(self, path, **_):
         if path != '/pulls':
@@ -68,8 +70,7 @@ class ReviewGitHub:
         if path == '/pulls' and method == 'POST':
             return {'number': 7, 'state': 'open', 'head': {'sha': HEAD}}
         if path == '/pulls/7' and method == 'GET':
-            return {'state': 'open', 'merged': False, 'head': {'sha': HEAD},
-                    'node_id': 'PR_7', 'mergeable': True, 'mergeable_state': self.mergeable_state}
+            return {**self.pull, 'node_id': 'PR_7', 'mergeable': True, 'mergeable_state': self.mergeable_state}
         if path == '/pulls/7/merge':
             raise AssertionError('An LLM patch reached the direct merge endpoint')
         if path == '/issues/7/labels' and method == 'POST':
@@ -81,6 +82,76 @@ class ReviewGitHub:
 
 
 class LlmReleaseSafetyTest(unittest.TestCase):
+    def test_review_session_checks_exact_published_pull_head_before_reusing_candidate(self):
+        for state, merged, head, tampered, status in (
+            ('open', False, HEAD, False, 'open'),
+            ('closed', True, HEAD, False, 'merged'),
+            ('closed', True, BASE, False, 'head_changed'),
+            ('closed', False, HEAD, False, 'closed'),
+            ('closed', True, HEAD, True, 'failed'),
+        ):
+            with self.subTest(status=status), TemporaryDirectory() as directory:
+                store = Path(directory).resolve()
+                prior = store / 'versions' / BASELINE
+                candidate = prior.with_name(CANDIDATE)
+                for release, version, code in ((prior, '2.1.3', BEFORE), (candidate, '4.0.10', AFTER)):
+                    npm = release / 'npm'
+                    npm.mkdir(parents=True)
+                    (npm / 'package.json').write_text(json.dumps({'dependencies': {'marked': version}}))
+                    (npm / 'package-lock.json').write_text(json.dumps(
+                        {'packages': {'node_modules/marked': {'version': version}}}))
+                    (npm / 'server.cjs').write_text(code)
+                (candidate / 'scan').mkdir()
+                (candidate / REVIEW_ONLY).write_text('{}')
+                (store / 'active').symlink_to(prior)
+                github = ReviewGitHub({path.name: path.read_text() for path in (prior / 'npm').iterdir()}, 'clean')
+                evidence = {
+                    'llm_patch': True, 'llm_patch_verified': True, 'model': 'fixture-model',
+                    'files': {'server.cjs': AFTER}, 'test_output_before': 'failed',
+                    'test_output_after': 'passed', 'llm_attempts': [
+                        {'model': 'fixture-primary', 'outcome': 'http 503', 'elapsed_seconds': 2.5},
+                        {'model': 'fixture-model', 'outcome': 'ok', 'elapsed_seconds': 3.0},
+                    ],
+                    'changes': [{'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}],
+                    'cleared': [['npm', 'marked', ADVISORY]], 'scans_complete': True,
+                    'tests_passed': True, 'remaining_findings': 0,
+                }
+                result = source_fix.SourceFix(github).publish(store, BASELINE, CANDIDATE, evidence)
+                self.assertEqual('open', result['status'], result)
+                with self.assertRaisesRegex(ValueError, 'human review'):
+                    require_deployable(candidate)
+                body = next(body['body'] for method, path, body in github.calls if (method, path) == ('POST', '/pulls'))
+                self.assertIn('fixture-primary', body)
+                self.assertIn('http 503', body)
+                self.assertIn('2.5', body)
+                github.pull.update(state=state, merged=merged, head={'sha': head})
+                github.calls.clear()
+                if tampered:
+                    (candidate / 'npm' / 'server.cjs').write_text(BEFORE)
+                replies = StringIO()
+                with patch.dict(os.environ, {'GP_REPO': github.repository}, clear=True), \
+                        patch.object(source_fix, 'GitHub', return_value=github), \
+                        patch('sys.stdin', StringIO()), redirect_stdout(replies):
+                    java_tools.review_session(store, BASELINE)
+                ready = json.loads(replies.getvalue())
+                self.assertEqual(CANDIDATE, ready['candidate'])
+                self.assertEqual(status, ready['llm_review']['status'])
+                if not tampered:
+                    self.assertEqual([('GET', '/pulls/7', None)], github.calls)
+                if status == 'merged':
+                    require_deployable(candidate)
+                    with patch.object(control, 'release_dir', return_value=candidate / 'npm'), \
+                            patch.object(control, 'docker') as docker:
+                        control.build(CANDIDATE)
+                        docker.assert_called_once()
+                    (candidate / 'npm' / 'server.cjs').write_text(BEFORE)
+                    with self.assertRaisesRegex(ValueError, 'human review'):
+                        require_deployable(candidate)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'human review'):
+                        require_deployable(candidate)
+                self.assertEqual(prior, (store / 'active').resolve())
+
     def test_verified_llm_patch_stays_open_with_auto_merge_enabled(self):
         for checks in ('clean', 'blocked'):
             with self.subTest(checks=checks), TemporaryDirectory() as temporary:
@@ -94,6 +165,8 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                         {'packages': {'node_modules/marked': {'version': version}}}))
                     (npm / 'server.cjs').write_text(code)
                 active = store / 'active'
+                (versions / CANDIDATE / 'scan').mkdir()
+                (versions / CANDIDATE / REVIEW_ONLY).write_text('{}')
                 active.symlink_to(versions / BASELINE)
                 original = {file.name: file.read_text() for file in (versions / BASELINE / 'npm').iterdir()}
                 github = ReviewGitHub(original, checks)

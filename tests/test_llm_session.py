@@ -48,6 +48,9 @@ class LlmSessionTest(unittest.TestCase):
                 release_session(store, candidate, baseline, external_checks=True)
             ready, outcome = map(json.loads, replies.getvalue().splitlines())
             self.assertTrue(ready['major_upgrade'] and ready['llm_available'])
+            self.assertGreaterEqual(ready['llm_request_budget_seconds'], 3 * 60)
+            self.assertEqual([('gemini-2.5-flash', 'ok')],
+                             [(row['model'], row['outcome']) for row in outcome['llm_attempts']])
             self.assertEqual({'server.cjs': replacement}, outcome['patch']['files'])
             self.assertEqual(replacement, source.read_text())
             self.assertTrue((staged / REVIEW_ONLY).is_file())

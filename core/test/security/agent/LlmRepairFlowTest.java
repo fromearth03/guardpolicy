@@ -39,6 +39,7 @@ class LlmRepairFlowTest {
     private static final String BEFORE = "initial test failure";
     private static final String AFTER = "patched tests passed";
     private static final String REPLACEMENT = "const { marked } = require('marked');";
+    private static final Decision.LlmAttempt ATTEMPT = new Decision.LlmAttempt("fixture-model", "ok", 3.0, null);
 
     @TempDir Path workspace;
 
@@ -49,6 +50,7 @@ class LlmRepairFlowTest {
         assertFalse(decision.actions().contains("deploy_patch"));
         assertNotNull(decision.sourceFix());
         assertEquals("open", decision.sourceFix().status());
+        assertEquals(List.of(ATTEMPT), decision.llmAttempts());
         assertEquals(List.of("test", "repair", "test", "source_fix"), calls());
         var evidence = JsonParser.parseString(Files.readString(workspace.resolve("evidence.json"))).getAsJsonObject();
         assertTrue(evidence.get("llm_patch").getAsBoolean());
@@ -58,6 +60,8 @@ class LlmRepairFlowTest {
         assertTrue(evidence.get("test_output_before").getAsString().contains(BEFORE));
         assertTrue(evidence.get("test_output_after").getAsString().contains(AFTER));
         assertTrue(evidence.get("cleared").toString().contains(ADVISORY.id()));
+        assertEquals(3.0, evidence.getAsJsonArray("llm_attempts").get(0).getAsJsonObject()
+            .get("elapsed_seconds").getAsDouble());
     }
 
     @Test void failingRetestBlocksAndNeverPublishes() throws Exception {
@@ -79,6 +83,58 @@ class LlmRepairFlowTest {
         assertBlocked(decision);
         assertFalse(decision.actions().contains("llm_repair"));
         assertEquals(List.of("test"), calls());
+    }
+
+    @Test void matchingMergedHeadResumesVerifiedCandidateAndPromotes() throws Exception {
+        var decision = resume("merged", "GitHub merged the verified head.", true);
+        assertEquals("promoted", decision.status());
+        assertEquals("candidate", decision.activeRelease());
+        assertTrue(decision.llmPatchApproved());
+        assertTrue(decision.actions().contains("deploy_patch"));
+        assertFalse(decision.actions().contains("open_fix_pr"));
+        assertEquals(List.of("test", "build", "start", "preflight", "activate", "health", "commit"), calls());
+    }
+
+    @Test void mergedWithDifferentHeadRequiresManualReview() throws Exception {
+        assertReviewBlocked(resume("head_changed", "GitHub merged a different head SHA.", true), "different head SHA");
+    }
+
+    @Test void closedUnmergedRequiresManualReview() throws Exception {
+        assertReviewBlocked(resume("closed", "GitHub closed the pull request without merging.", true), "without merging");
+    }
+
+    @Test void unhealthyApprovedPatchRollsBack() throws Exception {
+        var decision = resume("merged", "GitHub merged the verified head.", false);
+        assertEquals("rolled_back", decision.status());
+        assertEquals("baseline", decision.activeRelease());
+        assertTrue(decision.actions().containsAll(List.of("deploy_patch", "rollback")));
+        assertEquals(List.of("test", "build", "start", "preflight", "activate", "health", "rollback", "restore"), calls());
+    }
+
+    private Decision resume(String status, String message, boolean healthy) throws Exception {
+        var policy = Engine.parseRecovering(Files.readString(Path.of("core/deployment.guard")));
+        Path store = workspace.toRealPath();
+        var baseline = observation(store, BASE, List.of(new Finding(BASE, ADVISORY)), "baseline");
+        Files.createFile(store.resolve("patched"));
+        if (!healthy) Files.createFile(store.resolve("fail-health"));
+        AdvisorySource scanner = request -> observation(request.project(), FIX, List.of(), null);
+        RemediationTool updater = new RemediationTool() {
+            @Override public ReleaseTransaction stage(ScanEvent event, Set<Dependency> approved) {
+                throw new AssertionError("A candidate with a published LLM review must be reused");
+            }
+            @Override public Optional<ReleaseTransaction> resumeReview(ScanEvent event) {
+                var result = new Decision.SourceFix(status, 7L, "https://github.com/demo/shop/pull/7", message);
+                return Optional.of(new TrialRelease(store, false, false, result));
+            }
+        };
+        return new CommandContext(baseline, policy, scanner, updater, false, hook(true)).execute(true);
+    }
+
+    private void assertReviewBlocked(Decision decision, String diagnostic) {
+        assertBlocked(decision);
+        assertFalse(decision.llmPatchApproved());
+        assertTrue(decision.suppressed().stream().anyMatch(message -> message.contains(diagnostic)));
+        assertFalse(Files.exists(workspace.resolve("calls")));
     }
 
     private void assertBlocked(Decision decision) {
@@ -142,6 +198,9 @@ class LlmRepairFlowTest {
                 fi
                 printf '{"status":"%s","number":7,"url":"https://github.com/demo/shop/pull/7","message":"Ready"}\\n' "$status"
                 ;;
+              health)
+                test ! -f "$GUARDPOLICY_RELEASE_STORE/fail-health"
+                ;;
             esac
             """);
         var config = new LinkedHashMap<String, Object>();
@@ -154,8 +213,16 @@ class LlmRepairFlowTest {
         return DeployHook.load(file);
     }
 
-    private record TrialRelease(Path store, boolean available, boolean proposal)
+    private record TrialRelease(Path store, boolean available, boolean proposal, Decision.SourceFix review)
             implements RemediationTool.ReleaseTransaction {
+        private TrialRelease(Path store, boolean available, boolean proposal) {
+            this(store, available, proposal, null);
+        }
+
+        @Override public Decision.SourceFix llmReview() { return review; }
+        @Override public List<Decision.LlmAttempt> llmAttempts() {
+            return Files.exists(store.resolve("patched")) ? List.of(ATTEMPT) : List.of();
+        }
         @Override public boolean majorUpgrade() { return true; }
         @Override public boolean llmAvailable() { return available; }
         @Override public Optional<LlmPatch> llmRepair(String testOutput) throws IOException {
@@ -171,10 +238,16 @@ class LlmRepairFlowTest {
         @Override public Path inventoryPath() { return store.resolve("candidate-scan"); }
         @Override public boolean test() { throw new AssertionError("Use the configured isolated test hook"); }
         @Override public boolean preflight() { throw new AssertionError("Unexpected local preflight"); }
-        @Override public void activate() { throw new AssertionError("Unexpected activation"); }
+        @Override public void activate() { assertEquals("merged", review.status()); }
         @Override public boolean health() { throw new AssertionError("Unexpected activation health check"); }
-        @Override public void commit() { throw new AssertionError("Unexpected commit"); }
-        @Override public void rollback() { throw new AssertionError("Unexpected rollback"); }
+        @Override public void commit() throws IOException {
+            assertEquals("merged", review.status());
+            Files.writeString(store.resolve("calls"), "commit\n", StandardOpenOption.APPEND);
+        }
+        @Override public void rollback() throws IOException {
+            assertEquals("merged", review.status());
+            Files.writeString(store.resolve("calls"), "restore\n", StandardOpenOption.APPEND);
+        }
         @Override public void close() { }
     }
 }

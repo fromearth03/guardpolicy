@@ -118,3 +118,39 @@ tests/test_llm_session.py
 - test_notes_use_npm_repository_and_limit_the_version_range: npm repository
   metadata points to GitHub. Include releases strictly after the installed
   version through the staged version, excluding later and baseline notes.
+
+Phase C regression partitions
+
+tests/test_llm_repair.py
+- Default priority and 60-second timeout, a configured one-second timeout,
+  fallback after HTTP 429, 503, 404 and 500, malformed JSON, rejected files
+  with a validation reason, then a valid proposal. Every request records
+  model, outcome and elapsed seconds without the key or response.
+- A failed scan starts a 30-minute cool-down. A new client at five minutes
+  makes no request. At expiry, the next proposal can succeed. Cached proposals
+  retain their attempt evidence and still work after the daily cap.
+
+tests/test_llm_release_safety.py and tests/test_llm_session.py
+- The fake GitHub reads the exact published PR number. Open, merged with
+  matching head, merged with different head, closed without merge, and locally
+  changed candidate exercise the persistent gate. The PR body contains attempt
+  evidence. Only matching approval permits the unchanged staged files through
+  the deployment guard.
+- The release protocol returns the request budget and the successful attempt.
+
+core/test/security/LlmRepairPolicyTest.java and
+core/test/security/agent/LlmRepairFlowTest.java
+- Rule 16 permits deployment only when patch, verification, approval, tests,
+  health and scan checks pass. Deny-overrides still applies. Rule 14 does not
+  reopen review after approval.
+- Matching merge reuses the candidate and runs test, scan and blue/green
+  checks. Failed proxy health rolls back. Merged with a different head and
+  closed unmerged both require manual review and skip all deployment hooks.
+- Model attempts reach the decision record and source publishing evidence.
+- EngineRecoveryTest.sourceFixRequiresPermissionToPromote keeps its existing
+  checks and expects the 16-rule default policy.
+
+The Phase C Python and JUnit regressions were run before production changes.
+They exposed the old model priority and timeout, missing attempt evidence
+and cool-down, unknown policy attribute, and staging of a replacement
+candidate in place of the published one. All API responses use fixtures.
