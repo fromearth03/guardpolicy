@@ -1,0 +1,30 @@
+[
+  {
+    "id": "source-model",
+    "x": 5.63,
+    "y": 33.75,
+    "width": 14.99,
+    "height": 2.24
+  },
+  {
+    "id": "source-count",
+    "x": 86.19,
+    "y": 32.01,
+    "width": 7.14,
+    "height": 2.53
+  },
+  {
+    "id": "source-files",
+    "x": 5.63,
+    "y": 38.68,
+    "width": 87.71,
+    "height": 2.58
+  },
+  {
+    "id": "source-lines",
+    "x": 6.81,
+    "y": 56.48,
+    "width": 85.35,
+    "height": 13.49
+  }
+]

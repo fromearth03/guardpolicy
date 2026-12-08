@@ -19,6 +19,28 @@ FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <path d="M16 5l8 4v7c0 7-8 11-8 11s-8-4-8-11V9l8-4zm-4 11 3 3 5-6"
  fill="none" stroke="#6edbcf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>'''
+STATIC = {
+    '/': (WEB / 'index.html', 'text/html; charset=utf-8'),
+    '/docs': (WEB / 'docs.html', 'text/html; charset=utf-8'),
+    '/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
+    '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
+    '/explain.js': (WEB / 'explain.js', 'text/javascript; charset=utf-8'),
+    '/assets/sgra-icon-64.png': (WEB / 'assets/sgra-icon-64.png', 'image/png'),
+    '/assets/sgra-icon-180.png': (WEB / 'assets/sgra-icon-180.png', 'image/png'),
+    '/assets/favicon.ico': (WEB / 'assets/favicon.ico', 'image/x-icon'),
+    '/assets/docs/overview.jpg': (WEB / 'assets/docs/overview.jpg', 'image/jpeg'),
+    '/assets/docs/overview.json': (WEB / 'assets/docs/overview.json', 'application/json'),
+    '/assets/docs/findings.jpg': (WEB / 'assets/docs/findings.jpg', 'image/jpeg'),
+    '/assets/docs/findings.json': (WEB / 'assets/docs/findings.json', 'application/json'),
+    '/assets/docs/maintenance.jpg': (WEB / 'assets/docs/maintenance.jpg', 'image/jpeg'),
+    '/assets/docs/maintenance.json': (WEB / 'assets/docs/maintenance.json', 'application/json'),
+    '/assets/docs/agent.jpg': (WEB / 'assets/docs/agent.jpg', 'image/jpeg'),
+    '/assets/docs/agent.json': (WEB / 'assets/docs/agent.json', 'application/json'),
+    '/assets/docs/source-review.jpg': (WEB / 'assets/docs/source-review.jpg', 'image/jpeg'),
+    '/assets/docs/source-review.json': (WEB / 'assets/docs/source-review.json', 'application/json'),
+    '/favicon.svg': (None, 'image/svg+xml'),
+}
+LOCAL_HOST = re.compile(r'(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?', re.IGNORECASE)
 
 
 def health_endpoint(url):
@@ -175,26 +197,27 @@ def serve(report: Path, port: int, release: Path | None = None, *,
     review_path = Path(review_path) if review_path else None
     review_root = Path(review_root).resolve() if review_root else None
     decision_dir = release_store.parent / 'reports' if release_store is not None else Path('data')
+    routes = {
+        **STATIC,
+        '/api/report': (report, 'application/json'),
+        '/api/release': (release, 'application/json'),
+        '/api/alert': (alert_report, 'application/json'),
+        '/api/health': (None, 'application/json'),
+        '/api/agent-log': (None, 'application/json'),
+        '/api/source-review': (None, 'application/json'),
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            hosts = self.headers.get_all('Host', [])
+            if len(hosts) != 1 or not LOCAL_HOST.fullmatch(hosts[0]):
+                self.send_error(403)
+                return
             route = urlsplit(self.path).path
-            assets = {
-                '/': (WEB / 'index.html', 'text/html; charset=utf-8'),
-                '/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
-                '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
-                '/favicon.svg': (None, 'image/svg+xml'),
-                '/api/report': (report, 'application/json'),
-                '/api/release': (release, 'application/json'),
-                '/api/alert': (alert_report, 'application/json'),
-                '/api/health': (None, 'application/json'),
-                '/api/agent-log': (None, 'application/json'),
-                '/api/source-review': (None, 'application/json'),
-            }
-            if route not in assets:
+            if route not in routes:
                 self.send_error(404)
                 return
-            path, content_type = assets[route]
+            path, content_type = routes[route]
             try:
                 if route == '/favicon.svg':
                     data = FAVICON

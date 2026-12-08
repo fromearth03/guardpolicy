@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id);
 const integer = new Intl.NumberFormat();
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+const relativeFormat = new Intl.RelativeTimeFormat(undefined, {numeric: 'auto'});
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const ecosystemNames = new Map(Object.entries({
   npm: 'Node.js (npm)', PyPI: 'Python (PyPI)', Go: 'Go',
@@ -25,10 +26,10 @@ const alertOutcomes = new Map(Object.entries({
 }));
 const pageInfo = {
   overview: ['Overview', 'Dependency risk and agent activity'],
-  findings: ['Advisory findings', 'Advisory records for resolved dependency versions'],
-  remediation: ['Remediation', 'Scan evidence, dependency changes and release checks'],
+  findings: ['Advisory Findings', 'Advisory records for resolved dependency versions'],
+  remediation: ['Maintenance', 'Scan evidence, dependency changes and release checks'],
   agent: ['Agent', 'Scheduled and webhook-triggered decisions from the Java agent'],
-  'source-review': ['Source review', 'C/C++ function scores and ranked lines for human review'],
+  'source-review': ['Source Review', 'C/C++ function scores and ranked lines for human review'],
 };
 const pages = [...document.querySelectorAll('[data-page]')];
 let currentPage;
@@ -53,14 +54,37 @@ function icon(name) {
   return node;
 }
 
-function dateLabel(value) {
+function recordedDate(value) {
   const date = new Date(value);
-  return value && Number.isFinite(date.valueOf()) ? dateFormat.format(date) : 'Time not recorded';
+  return value && Number.isFinite(date.valueOf()) ? date : null;
 }
 
-function timestamp(value) {
-  const node = element('time', dateLabel(value));
-  if (value) node.dateTime = value;
+function absoluteDate(date) {
+  return dateFormat.format(date);
+}
+
+function relativeDate(date) {
+  const seconds = (date - Date.now()) / 1000;
+  for (const [unit, length] of [['year', 31536000], ['month', 2592000], ['day', 86400],
+    ['hour', 3600], ['minute', 60], ['second', 1]]) {
+    if (Math.abs(seconds) >= length || unit === 'second') {
+      return relativeFormat.format(Math.trunc(seconds / length), unit);
+    }
+  }
+}
+
+function dateLabel(value) {
+  const date = recordedDate(value);
+  return date ? relativeDate(date) + ' · ' + absoluteDate(date) : 'Time not recorded';
+}
+
+function timestamp(value, relative = true) {
+  const date = recordedDate(value);
+  const node = element('time', date ? (relative ? dateLabel(value) : absoluteDate(date)) : 'Time not recorded');
+  if (date) {
+    node.dateTime = date.toISOString();
+    node.title = node.dateTime;
+  }
   return node;
 }
 
@@ -99,13 +123,13 @@ function severityOf(score) {
 }
 
 function advisoryLink(id) {
-  const link = element('a', id, 'advisory-link');
+  const link = markExplanation(element('a', id, 'advisory-link'), 'col-advisory');
   link.href = 'https://osv.dev/vulnerability/' + encodeURIComponent(id);
   return link;
 }
 
-function badge(label, tone = 'neutral') {
-  const node = element('span', label, 'badge');
+function badge(label, tone, explanation) {
+  const node = markExplanation(element('span', label, 'badge'), explanation);
   node.dataset.tone = tone;
   return node;
 }
@@ -121,50 +145,27 @@ function notice(id, message) {
   $(id).hidden = !message;
 }
 
-function detailRow(label, value) {
+function appendValue(node, value) {
+  if (value instanceof Node) {
+    node.append(value);
+  } else if (typeof value === 'string' && value.length > 180) {
+    const details = element('details', undefined, 'expand-text');
+    const summary = markExplanation(element('summary', 'Read full text'), 'expand-text');
+    summary.prepend(element('span', value.slice(0, 150).trim() + '…', 'text-preview'), ' ');
+    details.append(summary, element('div', value, 'expanded-text'));
+    node.append(details);
+  } else {
+    node.textContent = value ?? '';
+  }
+  return node;
+}
+
+function detailRow(label, value, explanation) {
   const row = element('div', undefined, 'detail-row');
-  row.append(element('dt', label), element('dd', value));
+  if (explanation) markExplanation(row, explanation, true);
+  row.append(element('dt', label), appendValue(element('dd'), value));
   return row;
 }
-
-function displayTheme(theme) {
-  const dark = theme !== 'light';
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  const label = dark ? 'Use light theme' : 'Use dark theme';
-  $('theme').setAttribute('aria-label', label);
-  $('theme').title = label;
-  $('theme').replaceChildren(icon(dark ? 'sun' : 'moon'));
-}
-
-try {
-  displayTheme(localStorage.getItem('guardpolicy-theme'));
-} catch {
-  displayTheme('dark');
-}
-$('theme').addEventListener('click', () => {
-  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  displayTheme(theme);
-  try { localStorage.setItem('guardpolicy-theme', theme); } catch { /* Keep the current page theme. */ }
-});
-
-function menuOpen(open) {
-  $('menu').setAttribute('aria-expanded', String(open));
-  $('navigation').classList.toggle('open', open);
-}
-
-$('menu').addEventListener('click', () => menuOpen($('menu').getAttribute('aria-expanded') !== 'true'));
-document.querySelector('.sidebar').addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('menu').getAttribute('aria-expanded') === 'true') {
-    menuOpen(false);
-    $('menu').focus();
-  }
-});
-$('navigation').addEventListener('click', event => {
-  if (event.target.closest('a')?.hash === '#' + currentPage && $('menu').getAttribute('aria-expanded') === 'true') {
-    menuOpen(false);
-    $('page-title').focus({preventScroll: true});
-  }
-});
 
 function updateNavigation(moveFocus = false) {
   const hash = location.hash.slice(1);
@@ -181,17 +182,13 @@ function updateNavigation(moveFocus = false) {
   menuOpen(false);
   $('page-title').textContent = title;
   $('page-description').textContent = description;
-  document.title = 'GuardPolicy | ' + title;
+  document.title = 'SgrA* | ' + title;
   if (moveFocus) {
     window.scrollTo(0, 0);
     $('page-title').focus({preventScroll: true});
   }
 }
 window.addEventListener('hashchange', () => updateNavigation(true));
-document.querySelector('.skip-link').addEventListener('click', event => {
-  event.preventDefault();
-  $('main-content').focus();
-});
 updateNavigation();
 
 function barImage(ratio, className = '') {
@@ -210,6 +207,7 @@ function drawBars(target, entries, onSelect) {
     row.append(element('span', entry.label, 'bar-label'), barImage(entry.count / max),
       element('span', integer.format(entry.count), 'bar-value'));
     if (onSelect) {
+      markExplanation(row, 'ecosystem-bar');
       row.type = 'button';
       row.setAttribute('aria-label', entry.label + ', ' + entry.count + ' advisory records');
       row.addEventListener('click', () => onSelect(entry.id));
@@ -333,7 +331,7 @@ function findingDetails(item, detailId) {
   if (item.summary) content.append(element('p', item.summary));
   const fields = element('dl', undefined, 'detail-list');
   fields.append(
-    detailRow('Fixed versions', item.fixed_versions?.join(', ') || 'None listed'),
+    detailRow('Fixed versions', element('code', item.fixed_versions?.join(', ') || 'None listed')),
     detailRow('Actions', item.policy?.actions?.map(humanize).join(', ') || 'None recorded'),
     detailRow('Matched rules', item.policy?.matchedRules?.join(', ') || 'None'),
   );
@@ -365,7 +363,7 @@ function renderRows() {
   for (const [index, item] of rows.entries()) {
     const [key, detailId] = [JSON.stringify([item.ecosystem, item.package, item.version, item.id, item.manifest]), 'finding-' + index];
     const row = element('tr', undefined, 'finding-row');
-    const toggle = element('button', undefined, 'row-toggle');
+    const toggle = markExplanation(element('button', undefined, 'row-toggle'), 'finding-detail');
     const details = findingDetails(item, detailId);
     toggle.type = 'button';
     toggle.setAttribute('aria-label', 'Details for ' + item.package + ', ' + item.id);
@@ -385,7 +383,10 @@ function renderRows() {
     const control = element('td');
     control.append(toggle);
     const name = element('td');
-    name.append(element('strong', item.package), element('small', nameOf(item.ecosystem) + ' · ' + item.version));
+    const version = element('small', nameOf(item.ecosystem) + ' · ');
+    version.append(element('code', item.version));
+    name.append(element('strong', item.package), version);
+    markExplanation(name, 'col-package');
     const finding = element('td');
     finding.append(advisoryLink(item.id));
     if (item.cve && item.cve !== item.id) finding.append(advisoryLink(item.cve));
@@ -395,14 +396,14 @@ function renderRows() {
       finding.append(summary);
     }
     const severity = severityOf(item.cvss);
-    const severityCell = element('td');
+    const severityCell = markExplanation(element('td'), 'col-cvss');
     const severityLabel = Number.isFinite(item.cvss) ? severityNames.get(severity) + ' ' + item.cvss.toFixed(1) : 'Unscored';
-    severityCell.append(badge(severityLabel, severity));
-    const epss = element('td');
+    severityCell.append(badge(severityLabel, severity, 'col-cvss'));
+    const epss = markExplanation(element('td'), 'col-epss');
     epss.append(scoreCell(item.epss));
-    const policy = element('td');
+    const policy = markExplanation(element('td'), 'col-policy');
     const primary = primaryAction(item);
-    policy.append(badge(primary, ['Block deployment', 'Urgent review'].includes(primary) ? 'warn' : 'neutral'));
+    policy.append(badge(primary, ['Block deployment', 'Urgent review'].includes(primary) ? 'warn' : 'neutral', 'col-policy'));
     row.append(control, name, finding, severityCell, epss, policy);
     output.append(row, details);
   }
@@ -437,8 +438,11 @@ function renderScan() {
   notice('findings-notice', report && failed ? 'Scan report unavailable. Showing the last loaded findings.' : '');
   if (!report) {
     $('project').textContent = failed ? 'Report unavailable' : 'No scan report';
+    $('project').removeAttribute('title');
     $('scan-time').textContent = 'No scan timestamp';
-    $('scan-time').removeAttribute('datetime');
+    $('scan-absolute').replaceChildren();
+    $('ecosystem-count').textContent = 'Resolved inventory';
+    $('urgent').textContent = 'No urgent-review count';
     updateBadge('scan-status', failed ? 'Unavailable' : 'Awaiting scan', failed ? 'warn' : 'neutral');
     for (const id of ['packages', 'advisories', 'urgent-count', 'max-epss']) $(id).textContent = '–';
     $('severity-chart').replaceChildren(element('p', 'No severity data.', 'empty'));
@@ -461,8 +465,8 @@ function renderScan() {
   const scored = report.findings.filter(item => scoreAvailable(item.epss)).length;
   const urgent = report.findings.filter(item => item.policy?.actions?.includes('urgent_review')).length;
   $('project').textContent = report.project;
-  $('scan-time').textContent = dateLabel(report.timestamp);
-  $('scan-time').dateTime = report.timestamp;
+  refreshScanTime(report.timestamp);
+  $('project').title = report.project;
   $('packages').textContent = integer.format(report.checked_packages);
   $('ecosystem-count').textContent = `Across ${ecosystems.length} ${ecosystems.length === 1 ? 'ecosystem' : 'ecosystems'}`;
   $('advisories').textContent = integer.format(report.findings.length);
@@ -480,8 +484,14 @@ function renderScan() {
     detailRow('Scan finished', dateLabel(report.timestamp)),
   );
   const warnings = [report.scan_error, ...report.inventory.warnings, ...(report.enrichment_errors || [])].filter(Boolean);
-  $('warning-list').replaceChildren(...warnings.map(warning => element('li', warning)));
+  $('warning-list').replaceChildren(...warnings.map(warning => appendValue(element('li'), warning)));
   $('warnings').hidden = warnings.length === 0;
+}
+
+function refreshScanTime(value) {
+  const date = recordedDate(value);
+  $('scan-time').textContent = date ? relativeDate(date) : 'Time not recorded';
+  $('scan-absolute').replaceChildren(timestamp(value, false));
 }
 
 function showState(id, label, detail, tone = 'neutral') {
@@ -510,8 +520,10 @@ function renderSystem() {
   const liveRelease = health?.release;
   if (liveRelease?.state === 'active' && !failed) {
     showState('active', liveRelease.name, 'Current release pointer');
-  } else if (release?.active && (liveRelease?.state !== 'unavailable' || failed)) {
-    showState('active', release.active, 'Last recorded · ' + dateLabel(release.timestamp));
+  } else if (release?.active) {
+    const prefix = liveRelease?.state === 'unavailable' || failed ? 'Pointer unavailable. Last recorded '
+      : 'Last recorded ';
+    showState('active', release.active, prefix + dateLabel(release.timestamp));
   } else if (liveRelease?.state === 'not_configured' && !failed) {
     showState('active', 'Monitoring off', 'No release store configured');
   } else {
@@ -519,11 +531,7 @@ function renderSystem() {
   }
 
   const incomplete = Object.values(evidence).some(entry => entry.failed);
-  const [liveLabel, liveTone] = service?.state === 'unreachable' && !failed ? states.unreachable
-    : service?.state === 'healthy' && !incomplete ? states.healthy : ['Degraded', 'warn'];
-  updateBadge('connection', liveLabel, liveTone);
-  $('connection').title = incomplete ? 'One or more dashboard data sources are unavailable'
-    : label === 'Monitoring off' ? 'Live app health is not configured' : 'App health: ' + label;
+  showConnection(Boolean(evidence.scan.data), incomplete, 'App health: ' + label);
 }
 
 function renderAlert() {
@@ -538,7 +546,7 @@ function renderAlert() {
     detailRow('Advisory', alert.advisories.join(', ')), detailRow('Received', dateLabel(alert.received_at)));
   if (alert.matches?.length) {
     const versions = [...new Set(alert.matches.map(([, version]) => version))];
-    target.append(detailRow('Affected version', versions.join(', ')));
+    target.append(detailRow('Affected version', element('code', versions.join(', '))));
   }
   if (alert.finished_at) target.append(detailRow('Finished', dateLabel(alert.finished_at)));
 }
@@ -551,7 +559,7 @@ function listAdvisories(label, records) {
     item.append(advisoryLink(id), document.createTextNode(' · ' + nameOf(ecosystem) + ' · ' + name));
     list.append(item);
   }
-  details.append(element('summary', label + ' (' + records.length + ')'), list);
+  details.append(markExplanation(element('summary', label + ' (' + records.length + ')'), 'release-advisories'), list);
   return details;
 }
 
@@ -563,7 +571,7 @@ function renderReleaseChanges(release) {
     ? `${promoted ? 'Promoted release' : 'Staged candidate'} · ${evidence.before_advisories} advisories before → ${evidence.after_advisories} after`
     : release ? 'No dependency version changes recorded.' : 'Version changes appear after a release decision.';
   $('release-changes').replaceChildren(...changes.map(change => {
-    const row = element('li');
+    const row = markExplanation(element('li'), 'changes');
     const names = element('div');
     names.append(element('strong', change.package), element('small', nameOf(change.ecosystem), 'secondary'));
     const diff = element('div', undefined, 'version-diff');
@@ -587,58 +595,132 @@ function step(title, state, description, time, link) {
   const tones = {Passed: 'good', Recorded: 'good', Staged: 'good', Failed: 'critical', Incomplete: 'warn',
     Merged: 'good', 'Already fixed': 'good', Skipped: 'neutral', 'Not recorded': 'neutral'};
   const tone = tones[state] || 'neutral';
-  const row = element('li', undefined, 'pipeline-step');
+  const row = markExplanation(element('li', undefined, 'pipeline-step'), 'pipeline-step', true);
   const symbol = element('span', undefined, 'step-icon');
   symbol.dataset.tone = tone;
   symbol.append(icon(tone === 'good' ? 'check' : tone === 'neutral' ? 'dash' : 'alert'));
   const heading = element('div', undefined, 'step-heading');
-  heading.append(element('h3', title), badge(state, tone));
+  heading.append(element('h3', title), badge(state, tone, 'pipeline-step'));
   const body = element('div', undefined, 'step-body');
   const date = timestamp(time);
   date.className = 'step-time secondary';
-  const detail = element('p', description, 'secondary');
+  const detail = appendValue(element('div', undefined, 'step-description secondary'), description);
   if (link) detail.prepend(link, ' · ');
   body.append(heading, detail, date);
   row.append(symbol, body);
   return row;
 }
 
+const fixStates = new Map([
+  ['merged', 'Merged'], ['already_fixed', 'Already fixed'], ['open', 'Open'], ['queued', 'Queued'],
+  ['closed', 'Closed'], ['head_changed', 'Head changed'], ['failed', 'Failed'],
+]);
+
+function fixLink(fix) {
+  if (Number.isSafeInteger(fix.number) && fix.number > 0 &&
+      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(fix.url) &&
+      fix.url.endsWith('/' + fix.number)) {
+    const link = markExplanation(element('a', 'PR #' + fix.number, 'advisory-link'), 'repair-pr');
+    link.href = fix.url;
+    return link;
+  }
+  return null;
+}
+
+function fixStatus(fix) {
+  const result = element('span');
+  const link = fixLink(fix);
+  if (link) result.append(link, ' · ');
+  result.append(fixStates.get(fix.status) || 'Status unknown');
+  return result;
+}
+
 function sourceFixStep(release) {
   const fix = release.source_fix;
   if (!fix) return step('Source fix', release.status === 'promoted' ? 'Not recorded' : 'Skipped',
     release.status === 'promoted' ? 'No source publishing result is available.' : 'Source publishing requires a promotion.');
-  const states = new Map([
-    ['merged', 'Merged'], ['already_fixed', 'Already fixed'], ['open', 'Open'], ['queued', 'Queued'],
-    ['closed', 'Closed'], ['head_changed', 'Head changed'], ['failed', 'Failed'],
-  ]);
-  let link;
-  if (Number.isSafeInteger(fix.number) && fix.number > 0 &&
-      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(fix.url) &&
-      fix.url.endsWith('/' + fix.number)) {
-    link = element('a', 'PR #' + fix.number, 'advisory-link');
-    link.href = fix.url;
-  }
-  return step('Source fix', states.get(fix.status) || 'Not recorded', fix.message, release.timestamp, link);
+  return step('Source fix', fixStates.get(fix.status) || 'Not recorded', fix.message, release.timestamp, fixLink(fix));
+}
+
+function attemptsFrom(value) {
+  return Array.isArray(value) ? value.filter(attempt => typeof attempt?.outcome === 'string') : [];
+}
+
+function renderAttempts(list, attempts) {
+  list.replaceChildren(...attempts.map(attempt => {
+    const seconds = Number.isFinite(attempt.elapsed_seconds) ? attempt.elapsed_seconds.toFixed(3) + ' s' : '';
+    const label = [attempt.model, humanize(attempt.outcome), seconds].filter(Boolean).join(' · ');
+    const row = markExplanation(element('li'), 'repair-attempt');
+    row.append(element('span', label));
+    if (attempt.reason) row.append(appendValue(element('div', undefined, 'secondary'), attempt.reason));
+    return row;
+  }));
+}
+
+function attemptList(attempts) {
+  const list = element('ul', undefined, 'attempts');
+  renderAttempts(list, attempts);
+  return list;
 }
 
 function repairStep(release) {
-  const attempts = Array.isArray(release.llm_attempts) ? release.llm_attempts : [];
+  const attempts = attemptsFrom(release.llm_attempts);
   const unavailable = release.llm_unavailable_reason;
   if (!attempts.length && !unavailable && !release.llm_patch) return [];
   const state = attempts.some(attempt => attempt.outcome === 'ok') ? 'Recorded'
-    : attempts.length ? 'Failed' : 'Skipped';
-  const summary = unavailable || (attempts.length ? 'Gemini model requests' : 'No model requests recorded.');
-  const row = step('LLM repair', state, summary);
-  if (attempts.length) {
-    const list = element('ul', undefined, 'secondary');
-    for (const attempt of attempts) {
-      const seconds = Number(attempt.elapsed_seconds).toFixed(3);
-      const detail = [attempt.model, attempt.outcome, seconds + ' s', attempt.reason].filter(Boolean).join(' · ');
-      list.append(element('li', detail));
-    }
-    row.querySelector('.step-body').append(list);
-  }
+    : attempts.some(attempt => attempt.model) ? 'Failed' : 'Skipped';
+  const summary = unavailable || (attempts.length ? 'Recorded repair attempts' : 'No model requests recorded.');
+  const row = step('LLM repair', state, summary, release.timestamp);
+  if (attempts.length) row.querySelector('.step-body').append(attemptList(attempts));
   return [row];
+}
+
+function renderRepair() {
+  const release = evidence.release.data;
+  const event = evidence.agent.data?.findLast(entry => attemptsFrom(entry.llmAttempts).length || entry.llmPatchApproved);
+  const releaseAttempts = attemptsFrom(release?.llm_attempts);
+  const hasReleaseRepair = release && (release.llm_patch || release.llm_unavailable_reason || releaseAttempts.length);
+  const useRelease = hasReleaseRepair && (!event || Date.parse(release.timestamp) >= Date.parse(event.timestamp));
+  const attempts = useRelease ? releaseAttempts : attemptsFrom(event?.llmAttempts);
+  const approved = useRelease ? release.llm_patch_approved : event?.llmPatchApproved;
+  const verified = useRelease && release.llm_patch_verified;
+  const fix = useRelease ? release.source_fix : event?.sourceFix;
+  const unavailable = useRelease ? release.llm_unavailable_reason : null;
+  const latestTime = useRelease ? release.timestamp : event?.timestamp;
+  const count = attempts.filter(attempt => attempt.model).length;
+  const capReached = attempts.some(attempt => attempt.outcome === 'daily_cap_reached');
+  const cooldown = attempts.find(attempt => attempt.outcome === 'cooldown');
+  const cooldownReason = cooldown?.reason || (/cool-down/i.test(unavailable || '') ? unavailable : '');
+  const until = recordedDate(cooldownReason?.match(/until (\S+)/i)?.[1]);
+  const cooling = until ? until > Date.now() : Boolean(cooldown || cooldownReason);
+
+  let label = 'No repair evidence';
+  let tone = 'neutral';
+  if (approved) [label, tone] = ['Approved', 'good'];
+  else if (verified) [label, tone] = ['Needs review', 'warn'];
+  else if (cooling) [label, tone] = ['Cooling down', 'warn'];
+  else if (capReached) [label, tone] = ['Daily cap reached', 'warn'];
+  else if (count || useRelease) [label, tone] = ['Attempt recorded', 'neutral'];
+  else if (release?.llm_available === true) [label, tone] = ['Available', 'good'];
+  else if (release?.llm_available === false) [label, tone] = ['Unavailable at decision', 'warn'];
+
+  const attemptCount = count ? count + (count === 1 ? ' model request recorded' : ' model requests recorded')
+    : 'No model requests recorded';
+  showState('llm', label, fix ? 'Pull request ' + (fixStates.get(fix.status) || 'status unknown').toLowerCase() : attemptCount, tone);
+  updateBadge('repair-status', label, tone);
+  $('repair-details').replaceChildren(
+    detailRow('Latest recorded attempts', attemptCount, 'repair-attempt'),
+    detailRow('Daily cap usage', capReached ? 'Limit reached at this decision' : 'Daily total unavailable in release evidence', 'repair-cap'),
+    detailRow('Cool-down', until ? (cooling ? 'Ends ' : 'Ended ') + dateLabel(until) : cooldownReason || 'No cool-down recorded', 'repair-cooldown'),
+    detailRow('Latest patch / PR', fix ? fixStatus(fix) : verified ? 'Verified patch awaiting human review'
+      : count ? 'No pull request recorded for these attempts' : 'No patch or pull request recorded', 'repair-pr'),
+    detailRow('Decision time', latestTime ? timestamp(latestTime) : 'No repair decision timestamp'),
+  );
+  if (unavailable && unavailable !== cooldownReason) {
+    $('repair-details').append(detailRow('Availability', unavailable));
+  }
+  renderAttempts($('repair-attempts'), attempts);
+  $('repair-attempts').hidden = attempts.length === 0;
 }
 
 function checkState(result, failure = 'Failed') {
@@ -690,7 +772,9 @@ function renderRemediation() {
   const finalTitle = release.status === 'rolled_back' ? 'Rollback' : release.status === 'promoted' ? 'Promote' : 'Promote or rollback';
   const finalState = release.status === 'promoted' ? 'Passed' : release.status === 'rolled_back' ? 'Recorded'
     : release.status === 'blocked' ? 'Skipped' : 'Not recorded';
-  const finalEvidence = `${outcome(release.status)} · Active release at decision: ${release.active || 'Unknown'} · Candidate: ${release.candidate || 'Unknown'}`;
+  const finalEvidence = element('span');
+  finalEvidence.append(outcome(release.status) + ' · Active release at decision: ', element('code', release.active || 'Unknown'),
+    ' · Candidate: ', element('code', release.candidate || 'Unknown'));
   pipeline.append(
     step('Alert', linkedAlert ? 'Recorded' : 'Not recorded', linkedAlert
       ? `${linkedAlert.repository} · ${linkedAlert.package} · ${linkedAlert.advisories.join(', ')}`
@@ -718,13 +802,13 @@ function projectName(path) {
 }
 
 function timelineEvent(title, time, source, status, tone) {
-  const row = element('li', undefined, 'timeline-event');
+  const row = markExplanation(element('li', undefined, 'timeline-event'), 'timeline-item', true);
   const dot = element('span', undefined, 'event-dot');
   dot.dataset.tone = tone;
   dot.setAttribute('aria-hidden', 'true');
   const body = element('div', undefined, 'event-body');
   const heading = element('div', undefined, 'event-heading');
-  heading.append(element('h3', title), badge(status, tone));
+  heading.append(element('h3', title), badge(status, tone, 'timeline-item'));
   const meta = element('p', undefined, 'event-meta secondary');
   if (source) meta.append(document.createTextNode(source + ' · '));
   meta.append(timestamp(time));
@@ -784,10 +868,15 @@ function renderAgentTimeline() {
     const {row, body} = timelineEvent(projectName(event.project), event.timestamp,
       event.source, outcome(event.status), outcomeTone(event.status));
     const fields = element('dl', undefined, 'detail-list');
-    fields.append(detailRow('Matched rules', event.matchedRules?.join(', ') || 'None'),
-      detailRow('Actions', event.actions?.map(humanize).join(', ') || 'None'));
-    if (event.activeRelease) fields.append(detailRow('Active release', event.activeRelease));
-    if (event.suppressed?.length) fields.append(detailRow('Diagnostics', event.suppressed.join(', ')));
+    fields.append(detailRow('Matched rules', event.matchedRules?.join(', ') || 'None', 'timeline-rules'),
+      detailRow('Actions', event.actions?.map(humanize).join(', ') || 'None', 'timeline-actions'));
+    if (event.activeRelease) fields.append(detailRow('Active release', element('code', event.activeRelease), 'active-release'));
+    if (event.suppressed?.length) fields.append(detailRow('Suppressed reasons', event.suppressed.join(', '), 'timeline-suppressed'));
+    const attempts = attemptsFrom(event.llmAttempts);
+    if (attempts.length) fields.append(detailRow('LLM attempts', attemptList(attempts), 'repair-attempt'));
+    if (event.sourceFix && (attempts.length || event.llmPatchApproved)) {
+      fields.append(detailRow('Patch review', fixStatus(event.sourceFix), 'repair-pr'));
+    }
     body.append(fields);
     target.append(row);
   }
@@ -808,7 +897,7 @@ function renderAgent() {
   const count = projects.size;
   $('worker-summary').textContent = count ? `${count} ${count === 1 ? 'project' : 'projects'} in this decision log` : 'No observed workers.';
   $('worker-list').replaceChildren(...Array.from(projects, ([project, worker]) => {
-    const row = element('li');
+    const row = markExplanation(element('li'), 'workers');
     const marker = element('span', undefined, 'worker-icon');
     marker.append(icon('agent'));
     const content = element('div');
@@ -837,7 +926,7 @@ $('agent-more').addEventListener('click', () => {
 });
 
 function codeLines(hints) {
-  const pre = element('pre', undefined, 'code-block');
+  const pre = markExplanation(element('pre', undefined, 'code-block'), 'source-lines');
   pre.tabIndex = 0;
   pre.setAttribute('aria-label', 'Ranked source lines');
   const code = element('code');
@@ -855,19 +944,19 @@ function codeLines(hints) {
 }
 
 function functionCard(item, flagged, threshold) {
-  const node = element('article', undefined, 'source-function');
+  const node = markExplanation(element('article', undefined, 'source-function'), 'source-function', true);
   const header = element('div', undefined, 'function-heading');
   const location = item.file + ':' + item.start + (item.end > item.start ? '-' + item.end : '');
   const label = element('div');
   label.append(element('h3', item.name || location));
   if (item.name) label.append(element('p', location, 'secondary'));
-  if (item.truncated) label.append(badge('Truncated'));
+  if (item.truncated) label.append(badge('Truncated', 'neutral', 'source-truncated'));
   const findings = item.analyzer_findings ?? [];
   const badges = element('div', undefined, 'function-badges');
-  if (flagged) badges.append(badge('Needs review', 'warn'));
-  badges.append(badge(findings.length ? 'Corroborated' : 'Model only', findings.length ? 'warn' : 'neutral'));
+  if (flagged) badges.append(badge('Needs review', 'warn', 'source-flag'));
+  badges.append(badge(findings.length ? 'Corroborated' : 'Model only', findings.length ? 'warn' : 'neutral', 'source-corroboration'));
   header.append(label, badges);
-  const probability = element('div', undefined, 'function-score');
+  const probability = markExplanation(element('div', undefined, 'function-score'), 'source-probability', true);
   const score = element('span', 'Model probability', 'secondary');
   probability.append(score, scoreCell(item.probability));
   if (Number.isFinite(threshold)) probability.append(element('small', 'Review threshold ' + scoreLabel(threshold), 'secondary'));
@@ -876,7 +965,7 @@ function functionCard(item, flagged, threshold) {
     node.append(element('h4', 'Top suspicious lines'), codeLines(item.suspicious_lines));
   }
   if (findings.length) {
-    const list = element('dl', undefined, 'detail-list');
+    const list = markExplanation(element('dl', undefined, 'detail-list'), 'source-analyzers', true);
     for (const finding of findings) {
       const severity = finding.tool === 'flawfinder' ? 'level ' + finding.severity : finding.severity;
       list.append(detailRow(`${finding.tool} ${finding.rule_id} · Line ${finding.line} · ${severity}`, finding.message));
@@ -898,7 +987,7 @@ function renderSource() {
   if (!review) {
     $('source-model').textContent = failed ? 'Source review unavailable.' : 'No source review recorded.';
     notice('source-empty', failed ? 'Refresh after checking the source report.'
-      : 'Run GuardPolicy LineVul in GitHub Actions or attach a local review.');
+      : 'Run the SgrA* LineVul workflow or attach a local C/C++ review report.');
     return;
   }
   const flagged = review.findings.length;
@@ -924,8 +1013,8 @@ function renderSource() {
   }
   if (!hasNativeFunctions) {
     for (const item of review.findings) {
-      const article = element('article', undefined, 'source-function');
-      const probability = element('div', undefined, 'function-score');
+      const article = markExplanation(element('article', undefined, 'source-function'), 'source-function', true);
+      const probability = markExplanation(element('div', undefined, 'function-score'), 'source-probability', true);
       probability.append(element('span', 'Model probability', 'secondary'), scoreCell(item.confidence));
       article.append(element('h3', item.file + ':' + item.line), probability, codeLines([item]));
       list.append(article);
@@ -1009,11 +1098,12 @@ async function refresh(manual = false) {
     if (changed.has('alert')) renderAlert();
     if (changed.has('agent')) renderAgent();
     if (changed.has('source')) renderSource();
+    if (changed.has('agent') || changed.has('release')) renderRepair();
     if (['scan', 'release', 'alert', 'agent'].some(key => changed.has(key))) renderActivity();
     renderSystem();
-    const now = new Date();
-    $('last-updated').textContent = dateLabel(now);
-    $('last-updated').title = now.toISOString();
+    if (evidence.scan.data) refreshScanTime(evidence.scan.data.timestamp);
+    $('last-updated').replaceChildren(timestamp(new Date()));
+    reposition();
     if (manual) $('refresh-announcement').textContent = 'Dashboard refreshed.';
   } finally {
     $('refresh').setAttribute('aria-disabled', 'false');

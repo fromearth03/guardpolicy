@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SgrA* | Docs</title>
+  <link rel="icon" href="/assets/favicon.ico" type="image/x-icon">
+  <link rel="apple-touch-icon" href="/assets/sgra-icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/explain.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header class="site-header">
+    <div class="site-bar">
+      <a href="/" class="brand" data-explain="brand"><img src="/assets/sgra-icon-64.png" width="40" height="40" alt=""><span>SgrA<span class="brand-accent">*</span></span></a>
+      <button id="menu" class="button" type="button" aria-controls="navigation" aria-expanded="false" data-explain="menu">Menu</button>
+      <nav id="navigation" aria-label="Dashboard pages">
+        <a class="nav-link" href="/#overview" data-explain="nav-overview">Overview</a>
+        <a class="nav-link" href="/#findings" data-explain="nav-findings">Findings</a>
+        <a class="nav-link" href="/#remediation" data-explain="nav-maintenance">Maintenance</a>
+        <a class="nav-link" href="/#agent" data-explain="nav-agent">Agent</a>
+        <a class="nav-link" href="/#source-review" data-explain="nav-source">Source Review</a>
+        <a class="nav-link" href="/docs" aria-current="page" data-explain="nav-docs">Docs</a>
+      </nav>
+      <span id="connection" class="badge live" role="status" data-tone="warn" data-explain="connection" tabindex="0">Checking</span>
+      <button id="focus-toggle" class="button focus-toggle" type="button" aria-pressed="false" data-explain="focus-toggle">Focus mode</button>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <div class="docs-content">
+      <header class="page-header">
+        <div><h1 tabindex="-1">SgrA* docs</h1><p class="secondary">Dependency scanning, policy decisions and release evidence</p></div>
+      </header>
+      <nav aria-label="On this page">
+        <ul class="section-links">
+          <li><a href="#workflow">Release flow</a></li>
+          <li><a href="#dashboard-pages">Dashboard pages</a></li>
+          <li><a href="#focus-mode">Focus mode</a></li>
+          <li><a href="#shop">Public shop</a></li>
+          <li><a href="#policy">Policy rules</a></li>
+          <li><a href="#safety">Safety boundaries</a></li>
+        </ul>
+      </nav>
+
+      <section class="panel" id="workflow">
+        <h2>What SgrA* does</h2>
+        <p>SgrA* checks resolved dependency versions against published advisories and uses a policy to decide when to alert, stage a fix, request review or block a deployment. It records the evidence used in each decision. A separate source review workflow ranks C/C++ lines for human inspection.</p>
+        <h3>Release flow</h3>
+        <ol class="flow">
+          <li>Scan</li><li>Policy</li><li>Sandbox</li><li>Tests</li><li>Pull request</li><li>Blue/green deployment</li><li>Rollback if needed</li>
+        </ol>
+        <p>The scan builds an inventory and checks advisory matches. Policy can stage an available fix in an isolated candidate. The agent tests the candidate and rescans it to verify coverage and advisory clearance. A verified ordinary fix is eligible for deployment and source publishing. The blue/green switch checks candidate health before and after routing traffic, and restores the previous route if activation fails.</p>
+        <p>When tests fail after a dependency upgrade, policy can request an LLM repair. The proposed change is limited to allowed files in the staged copy. A passing retest and a complete, clean rescan can open a pull request marked for human review. The active release stays in place until the review merges the recorded patch head. The agent then retests and rescans the same candidate before deployment.</p>
+      </section>
+
+      <section class="panel" id="dashboard-pages">
+        <h2>Overview</h2>
+        <p>Start here for the Latest scan, Critical and High totals, active release, app health and repair status. The charts show severity, counts by ecosystem and EPSS coverage. Select an ecosystem to open its Findings. Overview refreshes every 30 seconds.</p>
+        <figure class="screenshot-figure" data-shot="overview">
+          <div class="screenshot"><img src="/assets/docs/overview.jpg" width="1440" height="900" alt="Overview with key metrics, severity and ecosystem charts" loading="lazy"></div>
+          <figcaption><ol></ol></figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" id="findings">
+        <h2>Advisory Findings</h2>
+        <p>Search advisories or filter by ecosystem and severity. Sort a column to prioritize the results and expand a row for fixed versions, matching rules and actions. An empty table means there are no matching records for the current scan or filters.</p>
+        <figure class="screenshot-figure" data-shot="findings">
+          <div class="screenshot"><img src="/assets/docs/findings.jpg" width="1440" height="900" alt="Advisory Findings filters and the empty state for a clean scan" loading="lazy"></div>
+          <figcaption><ol></ol></figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" id="maintenance">
+        <h2>Maintenance</h2>
+        <p>Follow the release pipeline, scan coverage and latest pushed alert. Compare staged or promoted versions and the advisories cleared or remaining. The repair panel shows model requests, recorded budget and cool-down signals, and the latest patch or pull request state.</p>
+        <figure class="screenshot-figure" data-shot="maintenance">
+          <div class="screenshot"><img src="/assets/docs/maintenance.jpg" width="1440" height="900" alt="Maintenance with repair evidence, the fix pipeline and version changes" loading="lazy"></div>
+          <figcaption><ol></ol></figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" id="decisions">
+        <h2>Agent</h2>
+        <p>Filter the decision timeline by trigger or project. Each entry shows its time, status, rules, actions and any suppressed actions or repair attempts. Observed project workers show how many decisions each project logged and its most recent outcome.</p>
+        <figure class="screenshot-figure" data-shot="agent">
+          <div class="screenshot"><img src="/assets/docs/agent.jpg" width="1440" height="900" alt="Agent decision timeline and observed project workers" loading="lazy"></div>
+          <figcaption><ol></ol></figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" id="source-review">
+        <h2>Source Review</h2>
+        <p>Review the commit, ranked C/C++ lines, function scores and any supporting static analyzer findings. The view states when a report, source text or review coverage is missing.</p>
+        <figure class="screenshot-figure" data-shot="source-review">
+          <div class="screenshot"><img src="/assets/docs/source-review.jpg" width="1440" height="900" alt="Source Review showing flagged C/C++ lines and function scores" loading="lazy"></div>
+          <figcaption><ol></ol></figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" id="focus-mode">
+        <h2>Focus mode</h2>
+        <p>Turn on Focus mode in the top bar. Hover over a dashboard element or move to it with Tab to see what it means and why it matters. The explanation follows the element when you scroll. Press Escape to turn Focus mode off. The browser remembers your choice.</p>
+      </section>
+
+      <section class="panel" id="shop">
+        <h2>Public shop</h2>
+        <p>On the public deployment, the <a href="/shop" data-explain="shop">shop</a> is a small demo app that serves product descriptions rendered from Markdown. It demonstrates a dependency change with an observable test and a live release. The dashboard shows the release evidence separately from the shop.</p>
+      </section>
+
+      <section class="panel" id="policy">
+        <h2>Policy rules</h2>
+        <p>The deployment policy runs every matching rule. Its deployment guards require the evidence appropriate to each release.</p>
+        <dl>
+          <dt>Rules 01 to 04 and 09 · Advisory risk</dt>
+          <dd>Critical severity blocks and alerts. Known exploitation blocks and requires urgent review. A public exploit on an exposed service triggers isolation and an alert. EPSS of 70% or higher requires urgent review. High severity triggers an alert.</dd>
+          <dt>Rules 05 to 07 · Dependency fixes</dt>
+          <dd>Stage an available fix after a successful scan. Request manual review when a fix is missing. An ordinary verified fix can deploy and open a pull request when tests, health and scan checks pass.</dd>
+          <dt>Rules 08 and 10 · Failed checks</dt>
+          <dd>Roll back and alert when a deployed candidate fails health, tests or verification. Block deployment and request manual review when scan coverage is incomplete.</dd>
+          <dt>Rules 11 and 12 · Source review</dt>
+          <dd>Alert at a model score of 0.5 or higher. Require urgent review at the same score when a static analyzer corroborates the finding.</dd>
+          <dt>Rules 13 to 16 · LLM repair</dt>
+          <dd>Request repair when a staged fix fails tests and a model is available. Submit a verified patch for human review. Block and request manual review after a failed repair. Deploy an approved, verified patch when tests, health and scan checks pass.</dd>
+        </dl>
+      </section>
+
+      <section class="panel" id="safety">
+        <h2>Safety boundaries</h2>
+        <p>The public dashboard is read-only. The local dashboard server binds to loopback. The agent tests staged changes in an isolated sandbox with network and credentials excluded. Proposed changes are limited to allowed application files. Tests, dependency manifests, lockfiles and deployment files are outside the repair scope.</p>
+        <p>Human approval is tied to the verified pull request head. An altered or unmerged head requires review. Health checks protect the active route during deployment. Source review scores indicate where to inspect the code and require human verification.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
