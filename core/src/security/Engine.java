@@ -27,10 +27,12 @@ public final class Engine {
         Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER),
         Map.entry("source_corroborated", Kind.NUMBER),
         Map.entry("major_upgrade", Kind.BOOLEAN), Map.entry("llm_available", Kind.BOOLEAN),
-        Map.entry("llm_patch", Kind.BOOLEAN), Map.entry("llm_patch_verified", Kind.BOOLEAN));
+        Map.entry("llm_patch", Kind.BOOLEAN), Map.entry("llm_patch_verified", Kind.BOOLEAN),
+        Map.entry("llm_patch_approved", Kind.BOOLEAN));
     private static final Map<String, Object> EVENT_DEFAULTS = Map.of(
         "source_review", false, "source_score", 0.0, "source_corroborated", 0.0,
-        "major_upgrade", false, "llm_available", false, "llm_patch", false, "llm_patch_verified", false);
+        "major_upgrade", false, "llm_available", false, "llm_patch", false, "llm_patch_verified", false,
+        "llm_patch_approved", false);
 
     private static boolean validCount(double count) {
         return count >= 0 && count <= Integer.MAX_VALUE && count == Math.rint(count);
@@ -232,17 +234,19 @@ public final class Engine {
                 && !flag(event, "tests_passed") && flag(event, "llm_available") && !llmPatch;
             if (!repairAllowed && commands.remove(Action.llm_repair))
                 suppressed.add("llm_repair: a staged failed upgrade and an available repair tool are required");
-            boolean deploySafe = !llmPatch && flag(event, "affected") && flag(event, "patch_available")
-                && flag(event, "tests_passed") && flag(event, "health_ok")
-                && flag(event, "patch_verified") && flag(event, "scan_ok")
+            boolean llmApproved = flag(event, "llm_patch_approved");
+            boolean llmVerified = flag(event, "llm_patch_verified");
+            boolean verified = llmPatch ? llmApproved && llmVerified
+                : flag(event, "affected") && flag(event, "patch_available") && flag(event, "patch_verified");
+            boolean deploySafe = verified && flag(event, "tests_passed") && flag(event, "health_ok") && flag(event, "scan_ok")
                 && !commands.contains(Action.block_deployment) && !commands.contains(Action.isolate)
                 && !commands.contains(Action.rollback);
             if (commands.contains(Action.deploy_patch) && !deploySafe) {
                 commands.remove(Action.deploy_patch);
                 suppressed.add("deploy_patch: verification incomplete or a blocking action takes priority");
             }
-            boolean llmReview = llmPatch && flag(event, "llm_patch_verified");
-            if (!commands.contains(Action.deploy_patch) && !llmReview && commands.remove(Action.open_fix_pr))
+            boolean canPublish = llmPatch ? llmVerified && !llmApproved : commands.contains(Action.deploy_patch);
+            if (!canPublish && commands.remove(Action.open_fix_pr))
                 suppressed.add("open_fix_pr: verified promotion or isolated LLM repair required");
             if (commands.contains(Action.rollback) && !flag(event, "candidate_deployed")) {
                 commands.remove(Action.rollback);

@@ -1,5 +1,6 @@
 package security.model;
 
+import com.google.gson.annotations.SerializedName;
 import java.util.List;
 
 /**
@@ -16,11 +17,13 @@ import java.util.List;
  * @param deployHooks live command outcomes in execution order
  * @param sourceFix source pull request outcome, or null when the action did not run
  * @param sourceReview imported workflow evidence, or null for other decisions
+ * @param llmAttempts model request outcomes for the repair under consideration
+ * @param llmPatchApproved whether GitHub confirmed the exact verified head was merged
  */
 public record Decision(String project, ScanEvent.Source source, String timestamp, String status,
                        List<String> matchedRules, List<String> actions, List<String> suppressed,
                        List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks, SourceFix sourceFix,
-                       SourceReview sourceReview) {
+                       SourceReview sourceReview, List<LlmAttempt> llmAttempts, boolean llmPatchApproved) {
     /**
      * Takes immutable copies of decision evidence.
      * @param project watched project path
@@ -35,6 +38,8 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param deployHooks live command outcomes in execution order
      * @param sourceFix source pull request outcome, or null
      * @param sourceReview imported source evidence, or null
+     * @param llmAttempts model request outcomes
+     * @param llmPatchApproved approval of the published patch head
      * @throws NullPointerException if any list or its element is null
      * Postcondition: later input edits cannot change the decision.
      */
@@ -44,6 +49,30 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
         suppressed = List.copyOf(suppressed);
         paths = List.copyOf(paths);
         deployHooks = List.copyOf(deployHooks);
+        llmAttempts = llmAttempts == null ? List.of() : List.copyOf(llmAttempts);
+    }
+
+    /**
+     * Captures a decision with hooks and optional source evidence.
+     * @param project watched project path
+     * @param source triggering source
+     * @param timestamp ISO-8601 decision time
+     * @param status outcome
+     * @param matchedRules matching rules
+     * @param actions executed actions
+     * @param suppressed skipped actions and diagnostics
+     * @param paths finding and path pairs
+     * @param activeRelease confirmed active release, or null
+     * @param deployHooks live command outcomes
+     * @param sourceFix source fix outcome, or null
+     * @param sourceReview imported source review, or null
+     */
+    public Decision(String project, ScanEvent.Source source, String timestamp, String status,
+                    List<String> matchedRules, List<String> actions, List<String> suppressed,
+                    List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks,
+                    SourceFix sourceFix, SourceReview sourceReview) {
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease,
+            deployHooks, sourceFix, sourceReview, List.of(), false);
     }
 
     /**
@@ -62,7 +91,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
                     List<FindingPath> paths, String activeRelease) {
-        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of(), null, null);
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, List.of());
     }
 
     /**
@@ -82,7 +111,8 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
                     List<FindingPath> paths, String activeRelease, List<HookResult> deployHooks) {
-        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease, deployHooks, null, null);
+        this(project, source, timestamp, status, matchedRules, actions, suppressed, paths, activeRelease,
+            deployHooks, null, null);
     }
 
     /**
@@ -117,6 +147,16 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param output bounded combined stdout and stderr
      */
     public record HookResult(String step, String status, String output) { }
+
+    /**
+     * Bounded evidence from one model request.
+     * @param model configured model identifier
+     * @param outcome request or validation outcome
+     * @param elapsedSeconds elapsed request and validation time in seconds
+     * @param reason diagnostic for a rejected response, or null
+     */
+    public record LlmAttempt(String model, String outcome, @SerializedName("elapsed_seconds") double elapsedSeconds,
+                             String reason) { }
 
     /**
      * Source fix result at decision time.

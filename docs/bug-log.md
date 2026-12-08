@@ -91,3 +91,21 @@
   queue admission and cache update.
 - Regression. `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce`
   and `AgentSupervisorTest.alertDeduplicationIsScopedToTheRepositoryAndReopenEvent`.
+
+## Timed-out Gemini repairs exhausted the daily budget
+
+- Symptom. On the VM on 2026-12-08, four scheduled scans reported
+  `llm_repair: no valid proposal was applied` and used 12 of 20 daily requests.
+  A fifth scan succeeded with `gemini-2.5-flash`.
+- Reproduction. A repair-sized JSON-mode prompt from the laptop received no
+  reply from `gemini-3.8-flash` within 120 seconds. `gemini-3-flash-preview`
+  returned valid JSON in 21.8 seconds. `gemini-2.5-flash` returned HTTP 503 in
+  2.5 seconds during high demand and succeeded in about 3 seconds on other calls.
+  The fake Gemini suite reproduces these fallback outcomes with shorter delays.
+- Root cause and fix. The client tried the slower models first, gave each 15
+  seconds, and discarded the failure details. The next five-minute scan retried
+  immediately. The client now prefers `gemini-2.5-flash`, defaults to 60 seconds
+  per request, reports each attempt and persists a 30-minute cool-down after a
+  failed run. Java budgets the configured requests and test time.
+- Regression. `GeminiRepairTest.test_attempt_evidence_records_each_outcome_without_response_text`
+  and `GeminiRepairTest.test_all_failures_start_persistent_cooldown_and_retry_after_expiry`.

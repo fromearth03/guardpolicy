@@ -494,16 +494,16 @@ How the data is executed:
    release evidence such as `tests_passed`, and the `source_review`,
    `source_score`, and `source_corroborated` fields. Older dependency telemetry
    receives defaults of false, zero, and zero for those source fields. The repair
-   flags `major_upgrade`, `llm_available`, `llm_patch`, and `llm_patch_verified`
-   default to false.
+   flags `major_upgrade`, `llm_available`, `llm_patch`, `llm_patch_verified`
+   and `llm_patch_approved` default to false.
 2. `Policy.evaluate` (`Engine.java:198`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
    removed unless the dependency is affected, a patch exists and the scan is complete;
    `deploy_patch` is removed unless tests, health, verification and scan evidence are all
-   true and no blocking action takes priority. The engine denies `deploy_patch`
-   for LLM patches. `open_fix_pr` requires a deployable patch or verified LLM
-   evidence. `rollback` is removed if no candidate is deployed. Each
+   true and no blocking action takes priority. An LLM patch also needs approval
+   of the exact verified head. `open_fix_pr` requires a deployable ordinary patch
+   or a verified LLM patch awaiting approval. `rollback` is removed if no candidate is deployed. Each
    removal adds a reason to `suppressed`.
 4. `CommandContext.execute` (`CommandContext.java:61`) maps each remaining action to an
    `AgentCommand` through `AgentCommand.from` and calls `execute`. The sealed command
@@ -526,10 +526,14 @@ How the data is executed:
    `Decision.sourceReview` carries a `SourceReview` record that copies its JSON
    tree when callers supply or retrieve it. The decision log
    records successful imports and provides run-ID deduplication after restart.
-7. Rules 13 through 15 govern automated source repair. Rule 13 requests
+7. Rules 13 through 16 govern automated source repair. Rule 13 requests
    `llm_repair` after a failed staged test. Rule 14 requests a review PR and manual
    review for a verified repair. Rule 15 blocks a failed repair and requests
-   manual review. Rule 07 handles verified ordinary deployment.
+   manual review. The Python release session reads the exact published PR
+   number and verifies the pushed head against GitHub's merged state on a
+   subsequent scan. Rule 16 deploys the same candidate after current tests,
+   scan and health checks pass. Attempt outcomes accompany the decision and
+   the review PR. Rule 07 handles verified ordinary deployment.
    [LLM repair flow](llm-repair.md)
 
 Why it satisfies the concept: the rules are values that the program builds, validates

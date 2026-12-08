@@ -290,6 +290,7 @@ classDiagram
   class RemediationTool {
     <<interface>>
     +stage(ScanEvent, Set~Dependency~) ReleaseTransaction
+    +resumeReview(ScanEvent) Optional~ReleaseTransaction~
   }
   class ReleaseTransaction {
     <<interface>>
@@ -298,6 +299,8 @@ classDiagram
     +majorUpgrade() boolean
     +llmAvailable() boolean
     +llmRepair(String) Optional~LlmPatch~
+    +llmAttempts() List~LlmAttempt~
+    +llmReview() SourceFix
     +test() boolean
     +preflight() boolean
     +activate() void
@@ -630,6 +633,7 @@ sequenceDiagram
   participant RUN as Isolated test container
   participant GEM as Gemini
   participant FIX as Source fix hook
+  participant GH as GitHub
 
   CC->>RUN: Test staged upgrade
   RUN-->>CC: Failed test output
@@ -639,9 +643,10 @@ sequenceDiagram
   POL-->>CC: llm_repair when permitted
   CC->>PY: Request repair with failing output
   PY->>GEM: Upgrade, test output, release notes and app source
-  GEM-->>PY: JSON proposal
+  GEM-->>PY: Proposal or failed attempt
+  PY->>PY: Record each attempt and persist cool-down after all fail
   PY->>PY: Validate paths and sizes, mark review-only, apply replacements
-  PY-->>CC: LlmPatch or empty result
+  PY-->>CC: Proposal or empty result with attempt evidence
   opt Patch applied
     CC->>RUN: Rerun app tests in a new container
     RUN-->>CC: Retest result and output
@@ -649,11 +654,27 @@ sequenceDiagram
   CC->>POL: Evaluate repair and scan outcome
   alt Verified repair
     POL-->>CC: open_fix_pr and manual_review
-    CC->>PY: Close release transaction
     CC->>FIX: Publish verified source and dependency diff for human review
+    FIX->>GH: Push verified head and open PR
+    FIX->>FIX: Record candidate, PR number and pushed head
+    CC->>PY: Close release transaction
   else Failed repair
     POL-->>CC: block_deployment and manual_review
     CC->>PY: Close release transaction
   end
-  Note over CC,FIX: The baseline remains active
+  Note over CC,GH: Baseline remains active until approval and fresh checks pass
+  CC->>PY: Resume the published candidate on a subsequent scan
+  PY->>GH: Read the recorded PR
+  GH-->>PY: State, merge result and head SHA
+  alt Merged with the recorded head
+    PY-->>CC: Matching approval receipt
+    CC->>RUN: Retest the staged candidate
+    CC->>CC: Rescan candidate and check preflight health
+    CC->>POL: Evaluate verified and approved LLM candidate
+    POL-->>CC: Rule 16 deploy_patch if checks pass
+    CC->>CC: Activate and commit after proxy health or roll back
+  else Open, different head, or closed without merge
+    PY-->>CC: Review state and reason
+    CC->>CC: Retain baseline and record manual review
+  end
 ```

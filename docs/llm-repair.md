@@ -18,9 +18,17 @@ The standalone local updater retains same-major planning by default.
    candidate. Java reruns the same isolated test hook. A passing retest and a
    complete, clean candidate inventory are required to publish.
 4. A verified proposal opens an **LLM patch, needs review** PR with the dependency
-   and source diff, model, test output from both runs, and cleared advisories.
+   and source diff, model attempts, test output from both runs, and cleared advisories.
    The baseline stays active. A failed or unavailable repair for a breaking
    major update blocks deployment and requests manual review.
+5. The publisher records the staged candidate, repository, PR number, and pushed
+   head SHA. Each live scan of the same baseline checks that exact PR through the
+   GitHub API. A closed, merged PR whose head matches the recorded SHA approves
+   the staged candidate. A different head or a PR closed without merge leaves the
+   baseline active and records the reason for manual review.
+6. Java reruns the isolated tests and rescans the same staged candidate before
+   blue/green preflight. Rule 16 permits activation after those checks pass. The
+   proxy health check commits the release or restores the previous route.
 
 The production bridge proposes one repair for a staged npm update, prioritizing
 the first major npm change when the plan contains multiple changes. JavaScript and
@@ -36,17 +44,21 @@ Dockerfiles, deployment files, absolute paths, and paths containing `..` are rej
 |---|---|---|
 | 07 | Ordinary patch with passing tests, health, verification and scan | `deploy_patch`, `open_fix_pr` |
 | 13 | Affected dependency with a staged fix, failed tests, an available client, and no repair attempt | `llm_repair` |
-| 14 | Verified LLM patch | `open_fix_pr`, `manual_review` |
+| 14 | Verified LLM patch awaiting approval | `open_fix_pr`, `manual_review` |
 | 15 | Failed LLM patch | `block_deployment`, `manual_review` |
+| 16 | Approved and verified LLM patch with passing tests, health and scan | `deploy_patch` |
 
-The four LLM telemetry fields default to false. Rule 13 also covers a breaking
-same-major upgrade when Gemini is configured. The policy engine denies deployment
-of an LLM patch even if a custom rule requests it. Before writing any proposed
-files, Python marks the staged release as review-only. The release session, legacy
-promotion command, and Docker deployment commands enforce that marker. The
-source publisher bypasses both GitHub merge paths, including when `GP_AUTO_MERGE=1`.
-A human reviews and merges the PR. Deployment uses the app repository's regular
-post-merge process.
+The repair telemetry fields, including `llm_patch_approved`, default to false.
+Rule 13 also covers a breaking same-major upgrade when Gemini is configured.
+The policy engine requires verification and approval of the matching merged
+head even for custom deployment rules. Python marks the staged release as
+review-only before writing proposed files. The release session, local
+promotion command, and Docker build, start and switch operations require a
+GitHub approval receipt that matches the staged files, installed dependencies
+and inventory. The publisher skips both GitHub merge paths even with
+`GP_AUTO_MERGE=1`. Webhooks can trigger scans. Approval comes from GitHub's PR
+state. PRs published before the agent recorded pushed heads require manual
+handling.
 
 Only the fixed test hook executes the proposed code. It runs npm with lifecycle
 hooks disabled for the test command and mounts only the staged application.
@@ -62,14 +74,23 @@ preview deployments off the `guardpolicy/llm-*` branches before human merge.
 | Setting | Default and behavior |
 |---|---|
 | `GP_GEMINI_KEY_FILE` | `/run/secrets/gemini-api-key`. An absent or empty file disables repair. The key goes only in the `x-goog-api-key` request header. |
-| `GP_LLM_MODELS` | `gemini-3.8-flash,gemini-3-flash-preview,gemini-2.5-flash`. HTTP 429, 503, 404, and timeouts advance to the next model. |
+| `GP_LLM_MODELS` | `gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash`. Failed requests or invalid proposals advance to the next model within the budget. |
+| `GP_LLM_TIMEOUT` | 60 seconds per request. Java allows the configured model request budget, release-note lookups and test time. |
+| `GP_LLM_COOLDOWN_MINUTES` | 30 minutes after attempts yield no valid proposal. The release store persists the expiry and reports `llm_available=false` during the cool-down. Set to 0 to disable it. |
 | `GP_LLM_DAILY_CAP` | 20 HTTP attempts per UTC day, including failed and fallback attempts. |
 | `GP_GEMINI_BASE_URL` | Gemini HTTPS API origin. Local tests override it with a loopback fake. |
 
-The release store keeps the attempt counter and successful proposals under
-`llm-repair/`. The cache uses SHA-256 of the package, versions, test output and
-source files. Cache hits reuse the proposal across restarts and even after the
-daily cap is reached. The client validates cached proposals again before staging.
+The release store keeps the attempt counter, cool-down, proposal cache and
+published PR receipts under `llm-repair/`. The cache uses SHA-256 of the package,
+versions, test output and source files. Cache hits reuse the proposal and its
+attempt evidence across restarts and after the daily cap is reached, once any
+cool-down expires. The client validates cached proposals again before staging.
+
+The decision log, **Remediation** page and review PR show each model's outcome
+and elapsed seconds. Outcomes include `ok`, `timeout`, the HTTP status,
+`network_error`, `invalid_json` and `rejected_patch` with a validation reason.
+The attempt evidence contains bounded diagnostics. The request key and raw model
+response stay out of that evidence.
 
 ## Demo
 

@@ -15,7 +15,7 @@ from uuid import uuid4
 from .controller import scan, write_report
 from .feeds import fetch_json
 from .inventory import collect
-from .release import promote
+from .release import REVIEW_APPROVED, REVIEW_ONLY, promote
 from .sandbox_packages import (LAYOUT, available_versions, direct_dependencies, ignore_build_outputs,
                                package_inventory, package_name, update_pin)
 
@@ -187,6 +187,8 @@ def _stage(baseline, baseline_scan, name, *, allow_major_upgrade=False):
         raise ValueError('The sandbox had no matching advisories to repair')
     candidate = baseline.parent / name
     shutil.copytree(baseline, candidate, ignore=ignore_build_outputs)
+    for marker in (REVIEW_ONLY, REVIEW_APPROVED):
+        (candidate / marker).unlink(missing_ok=True)
     (candidate / 'update-plan.json').unlink(missing_ok=True)
     for item in changes:
         print(f"Updating {item['ecosystem']} {item['package']}: {item['from']} → {item['to']}", file=sys.stderr)

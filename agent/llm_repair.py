@@ -9,7 +9,8 @@ from pathlib import Path
 import re
 import stat
 from tempfile import NamedTemporaryFile
-from urllib.error import HTTPError
+from time import monotonic, time
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener, urlopen
 
@@ -20,7 +21,9 @@ MAX_FILES = 5
 MAX_BYTES = 64 * 1024
 MAX_NOTES = 12 * 1024
 MAX_RESPONSE = 512 * 1024
-DEFAULT_MODELS = 'gemini-3.8-flash,gemini-3-flash-preview,gemini-2.5-flash'
+DEFAULT_MODELS = 'gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash'
+METADATA_TIMEOUT = 5
+RELEASE_PAGES = 16
 MODEL_NAME = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}')
 PATH_PART = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*')
 SOURCE_SUFFIXES = {'.js', '.cjs', '.mjs', '.jsx', '.ts', '.tsx'}
@@ -67,12 +70,22 @@ def bounded_text(text, limit):
     return text.encode('utf-8')[:limit].decode('utf-8', errors='ignore')
 
 
+def setting_seconds(name, default, minimum):
+    try:
+        value = int(os.environ.get(name, default))
+    except ValueError:
+        return default
+    return value if minimum <= value <= 2**31 - 1 else default
+
+
 class GeminiRepairClient:
     """Request a single bounded proposal using a persisted attempt budget and cache."""
 
-    def __init__(self, state_dir, *, timeout=15):
+    def __init__(self, state_dir, *, timeout=None):
         self.state_dir = Path(state_dir)
-        self.timeout = timeout
+        self.timeout = setting_seconds('GP_LLM_TIMEOUT', 60, 1) if timeout is None else timeout
+        self.cooldown_minutes = setting_seconds('GP_LLM_COOLDOWN_MINUTES', 30, 0)
+        self.attempts = []
         try:
             key_file = Path(os.environ.get('GP_GEMINI_KEY_FILE', '/run/secrets/gemini-api-key'))
             with key_file.open(encoding='utf-8') as key:
@@ -92,12 +105,29 @@ class GeminiRepairClient:
 
     @property
     def available(self):
-        return bool(self._key and self.models)
+        return bool(self._key and self.models and not self.unavailable_reason)
+
+    @property
+    def unavailable_reason(self):
+        try:
+            until = json.loads((self.state_dir / 'cooldown.json').read_text())['until']
+            if until > time():
+                return 'Gemini cool-down until ' + datetime.fromtimestamp(until, timezone.utc).isoformat()
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, OverflowError):
+            return 'Gemini cool-down state is unreadable'
+        return None
+
+    @property
+    def request_budget_seconds(self):
+        return (RELEASE_PAGES + 1) * METADATA_TIMEOUT + min(len(self.models), self.cap) * self.timeout
 
     def redact(self, text):
         return text.replace(self._key, '[redacted]') if self._key else text
 
     def propose_patch(self, *, package, from_version, to_version, test_output, release_notes, source_files):
+        self.attempts.clear()
         if not self.available:
             return None
         try:
@@ -113,6 +143,8 @@ class GeminiRepairClient:
             self.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             with (self.state_dir / '.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
+                if self.unavailable_reason:
+                    return None
                 return self._propose_locked(digest, source_files, serialized, release_notes)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return None
@@ -121,7 +153,9 @@ class GeminiRepairClient:
         cache = self.state_dir / 'cache' / (digest + '.json')
         if cache.is_file():
             cached = json.loads(cache.read_text(encoding='utf-8'))
-            return self._validated(cached, cached['model'], sources)
+            patch = self._validated(cached, cached['model'], sources)
+            self.attempts.extend(cached.get('attempts', []))
+            return patch
         counter = self.state_dir / 'attempts.json'
         payload = None
         for model in self.models:
@@ -136,29 +170,49 @@ class GeminiRepairClient:
                 notes = release_notes() if callable(release_notes) else release_notes
                 payload = self._payload(serialized, notes)
             write_report(counter, {'date': today, 'attempts': attempts + 1})
-            try:
-                url = f'{self.base_url}/v1beta/models/{model}:generateContent'
-                request = Request(url, data=payload, headers={'Content-Type': 'application/json',
-                                                              'x-goog-api-key': self._key})
-                with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
-                    raw = response.read(MAX_RESPONSE + 1)
-                if len(raw) > MAX_RESPONSE:
-                    return None
-                parts = json.loads(raw)['candidates'][0]['content']['parts']
-                generated = ''.join(part['text'] for part in parts if not part.get('thought'))
-                patch = self._validated(json.loads(generated), model, sources)
-            except HTTPError as error:
-                error.close()
-                if error.code in (429, 503, 404):
-                    continue
-                return None
-            except (OSError, HTTPException):
-                continue
-            except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
-                return None
-            write_report(cache, patch)
-            return patch
+            started = monotonic()
+            patch, outcome, reason = self._attempt(model, payload, sources)
+            attempt = {'model': model, 'outcome': outcome, 'elapsed_seconds': round(monotonic() - started, 3)}
+            if reason is not None:
+                attempt['reason'] = self.redact(reason)
+            self.attempts.append(attempt)
+            if patch is not None:
+                write_report(cache, {**patch, 'attempts': self.attempts})
+                return patch
+        if self.attempts and self.cooldown_minutes:
+            write_report(self.state_dir / 'cooldown.json', {'until': time() + self.cooldown_minutes * 60})
         return None
+
+    def _attempt(self, model, payload, sources):
+        try:
+            url = f'{self.base_url}/v1beta/models/{model}:generateContent'
+            request = Request(url, data=payload, headers={'Content-Type': 'application/json',
+                                                          'x-goog-api-key': self._key})
+            with build_opener(NoRedirect()).open(request, timeout=self.timeout) as response:
+                raw = response.read(MAX_RESPONSE + 1)
+        except HTTPError as error:
+            error.close()
+            return None, f'http {error.code}', None
+        except URLError as error:
+            return None, 'timeout' if isinstance(error.reason, TimeoutError) else 'network_error', None
+        except TimeoutError:
+            return None, 'timeout', None
+        except (OSError, HTTPException, ValueError):
+            return None, 'network_error', None
+        try:
+            if len(raw) > MAX_RESPONSE:
+                return None, 'invalid_json', 'Response exceeded the size limit'
+            parts = json.loads(raw)['candidates'][0]['content']['parts']
+            generated = ''.join(part['text'] for part in parts if not part.get('thought'))
+            proposal = json.loads(generated)
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, RecursionError):
+            return None, 'invalid_json', None
+        try:
+            return self._validated(proposal, model, sources), 'ok', None
+        except UnicodeError:
+            return None, 'rejected_patch', 'Invalid UTF-8 patch evidence'
+        except ValueError as error:
+            return None, 'rejected_patch', str(error)
 
     def _payload(self, serialized, release_notes):
         notes = release_notes.replace(NOTES_BEGIN, '[delimiter removed]').replace(NOTES_END, '[delimiter removed]')
@@ -172,8 +226,10 @@ class GeminiRepairClient:
                            'generationConfig': {'responseMimeType': 'application/json'}}).encode('utf-8')
 
     def _validated(self, patch, model, sources):
-        files = checked_files(patch['files'], sources)
-        explanation = patch['explanation']
+        if not isinstance(patch, dict):
+            raise ValueError('Invalid patch object')
+        files = checked_files(patch.get('files'), sources)
+        explanation = patch.get('explanation')
         if (not isinstance(explanation, str) or not isinstance(model, str) or self._key in model
                 or any(self._key in entry['contents'] or self._key in entry['path'] for entry in files)):
             raise ValueError('Invalid patch evidence')
@@ -182,7 +238,7 @@ class GeminiRepairClient:
 
 def _public_json(url):
     with urlopen(Request(url, headers={'Accept': 'application/json', 'User-Agent': 'GuardPolicy'}),
-                 timeout=5) as reply:
+                 timeout=METADATA_TIMEOUT) as reply:
         maximum = 2 * 1024 * 1024
         body = reply.read(maximum + 1)
         if len(body) > maximum:
@@ -208,7 +264,7 @@ def npm_release_notes(change):
         if repo in ('.', '..'):
             return ''
         before, after = version_key(change['from']), version_key(change['to'])
-        for page in range(1, 17):
+        for page in range(1, RELEASE_PAGES + 1):
             releases = _public_json(f'https://api.github.com/repos/{owner}/{repo}/releases?per_page=50&page={page}')
             if not isinstance(releases, list):
                 break

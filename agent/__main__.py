@@ -58,6 +58,9 @@ def cli():
     session.add_argument('candidate')
     session.add_argument('baseline')
     session.add_argument('--external-checks', action='store_true', help=argparse.SUPPRESS)
+    review_session = commands.add_parser('review-session', help='Resume a published LLM candidate for the Java agent')
+    review_session.add_argument('store', type=Path)
+    review_session.add_argument('baseline')
     listener = commands.add_parser('listen', help='Receive Dependabot webhooks for one configured repository')
     listener.add_argument('repository', help='GitHub owner/repository')
     listener.add_argument('target', type=Path, help='Project directory, or release store with --sandbox')
@@ -107,6 +110,9 @@ def cli():
         elif args.command == 'release-session':
             from .java_tools import release_session
             release_session(args.store, args.candidate, args.baseline, external_checks=args.external_checks)
+        elif args.command == 'review-session':
+            from .java_tools import review_session
+            review_session(args.store, args.baseline)
         elif args.command == 'scan' and args.raw_json:
             from .java_tools import raw_scan
             result = raw_scan(args.project, args.sandbox, publish_live_report=args.publish_live_report)

@@ -1,7 +1,7 @@
 """Publish verified npm dependency updates and review-only source repairs."""
 from base64 import b64decode
 from difflib import unified_diff
-from hashlib import sha1, sha256
+from hashlib import sha1
 import json
 import os
 from pathlib import Path
@@ -10,9 +10,10 @@ import sys
 from time import sleep
 from urllib.parse import quote
 
+from .controller import write_report
 from .github import GitHub, GitHubError
 from .llm_repair import MODEL_NAME, bounded_text, checked_files, read_app_file
-from .release import require_deployable
+from .release import REVIEW_APPROVED, REVIEW_ONLY, require_deployable, review_fingerprint, review_path
 
 FILES = ('package.json', 'package-lock.json')
 DEPENDENCY_GROUPS = ('dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies')
@@ -81,6 +82,7 @@ def pull_body(changes, evidence, release, llm_patch, prior, fixed):
     if llm_patch:
         lines.extend(['', 'This LLM patch needs human review. The baseline is still active.',
                       f'Model: `{evidence["model"]}`',
+                      '', '### Model attempts', '', attempt_log(evidence.get('llm_attempts', [])),
                       '', '### Test output before repair', '', code_block(evidence['test_output_before'], 8192),
                       '', '### Test output after repair', '', code_block(evidence['test_output_after'], 8192),
                       '', '### Diff', '', code_block(patch_diff(prior, fixed), 32 * 1024)])
@@ -102,6 +104,15 @@ def code_block(value, limit):
     indent = '\n'.join('    ' + line for line in bounded_text(value, limit).splitlines())
     text = bounded_text(indent, limit)
     return text if text == indent and len(value.encode('utf-8')) <= limit else text + '\n    [output truncated]'
+
+
+def attempt_log(attempts):
+    lines = []
+    for attempt in attempts:
+        reason = attempt.get('reason')
+        line = f'{attempt["model"]}: {attempt["outcome"]} ({attempt["elapsed_seconds"]} s)'
+        lines.append(f'{line} - {reason}' if reason else line)
+    return code_block('\n'.join(lines), 8192) if lines else 'No model requests recorded for this proposal.'
 
 
 def npm_pins(manifest):
@@ -129,17 +140,25 @@ class SourceFix:
             if type(llm_patch) is not bool:
                 raise ValueError('Invalid LLM patch flag.')
             changes = read_evidence(evidence, llm_patch)
-            if not RELEASE.fullmatch(release or '') or release == baseline:
+            if not RELEASE.fullmatch(baseline or '') or not RELEASE.fullmatch(release or '') or release == baseline:
                 raise ValueError('Invalid candidate release.')
             active = baseline if llm_patch else release
             if (store / 'active').resolve(strict=True) != store / 'versions' / active:
                 raise ValueError('Unexpected active release.')
             sources = {}
+            review = None
             if llm_patch:
                 sources = evidence['files']
                 checked_files([{'path': path, 'contents': text} for path, text in sources.items()], sources)
                 if not MODEL_NAME.fullmatch(evidence['model']):
                     raise ValueError('Invalid repair model.')
+                staged = store / 'versions' / release
+                if not (staged / REVIEW_ONLY).is_file():
+                    raise ValueError('Missing staged LLM review marker.')
+                review = {
+                    'candidate': release, 'repository': self.github.repository,
+                    'fingerprint': review_fingerprint(staged), 'attempts': evidence.get('llm_attempts', []),
+                }
             else:
                 require_deployable(store / 'versions' / release)
             prior = release_files(store, baseline, sources)
@@ -155,19 +174,20 @@ class SourceFix:
             branch = name.lstrip('@').replace('/', '-') + '-' + version
             title = f'Fix {name} to {version}' if len(changes) == 1 else f'Fix npm dependencies including {name} {version}'
             if llm_patch:
-                identity = json.dumps(fixed, sort_keys=True).encode('utf-8')
-                branch = 'guardpolicy/llm-' + branch + '-' + sha256(identity).hexdigest()[:16]
+                branch = 'guardpolicy/llm-' + branch + '-' + release.removeprefix('candidate-')
                 title = 'LLM patch, needs review: ' + title
             else:
                 branch = 'guardpolicy/fix-' + branch
             body = pull_body(changes, evidence, release, llm_patch, prior, fixed)
-            return self._publish(branch, title, body, prior, fixed, direct, llm_patch=llm_patch)
+            record = (review_path(store, baseline), review) if review is not None else None
+            return self._publish(branch, title, body, prior, fixed, direct, record)
         except GitHubError as error:
             return self.result('failed', str(error))
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return self.result('failed', 'Source fix evidence or GitHub response was invalid.')
 
-    def _publish(self, branch, title, body, prior, fixed, direct, *, llm_patch):
+    def _publish(self, branch, title, body, prior, fixed, direct, review):
+        llm_patch = review is not None
         request = self.github.request
         repo = request()
         default = repo['default_branch']
@@ -202,6 +222,8 @@ class SourceFix:
             raise GitHubError('Source manifests diverged from the deployed baseline.')
 
         head = self._ref(branch, absent=True)
+        if llm_patch and head is not None:
+            raise GitHubError('The review branch already exists without a recorded agent push.')
         if head is None:
             tree = request('/git/trees', method='POST', body={
                 'base_tree': tree_sha,
@@ -215,7 +237,7 @@ class SourceFix:
             try:
                 request('/git/refs', method='POST', body={'ref': 'refs/heads/' + branch, 'sha': head})
             except GitHubError as error:
-                if error.status != 422 or (head := self._ref(branch, absent=True)) is None:
+                if llm_patch or error.status != 422 or (head := self._ref(branch, absent=True)) is None:
                     raise
         self._verify_branch(base, head, fixed_blobs, recursive=recursive)
 
@@ -229,6 +251,8 @@ class SourceFix:
                     raise
         self._use_number(existing)
         if llm_patch:
+            path, receipt = review
+            write_report(path, {**receipt, 'number': self.number, 'head': head})
             return self._review(head)
         if not self.auto_merge:
             return self.result('open', 'Pull request ready for review.')
@@ -342,6 +366,43 @@ class SourceFix:
             self.github.enable_squash_auto_merge(pull['node_id'])
             return self.result('queued', 'GitHub will squash-merge once required checks pass.')
         return self.result('open', 'GitHub has not allowed squash merge.')
+
+
+def check_review(staged, receipt):
+    """Check the repository-scoped PR and save approval for a matching merged head."""
+    result = {}
+    try:
+        github = GitHub(os.environ.get('GP_REPO'))
+        if github.repository != receipt['repository']:
+            raise ValueError('Review repository changed.')
+        number = receipt['number']
+        if type(number) is not int or number < 1:
+            raise ValueError('Invalid review pull request number.')
+        head = git_sha(receipt['head'])
+        result = {'number': number, 'url': f'https://github.com/{github.repository}/pull/{number}'}
+        if not (staged / REVIEW_ONLY).is_file() or receipt['fingerprint'] != review_fingerprint(staged):
+            return {**result, 'status': 'failed', 'message': 'The staged candidate changed after LLM review publication.'}
+        pull = github.request(f'/pulls/{number}')
+        if (type(pull['number']) is not int or pull['number'] != number
+                or pull['state'] not in ('open', 'closed') or type(pull['merged']) is not bool):
+            raise ValueError('Invalid review pull request state.')
+        if pull['state'] == 'closed' and not pull['merged']:
+            return {**result, 'status': 'closed', 'message': 'GitHub closed the LLM pull request without merging.'}
+        if git_sha(pull['head']['sha']) != head:
+            message = ('GitHub merged the LLM pull request with a different head SHA.' if pull['merged']
+                       else 'The LLM pull request has a different head SHA.')
+            return {**result, 'status': 'head_changed', 'message': message}
+        if pull['state'] == 'closed' and pull['merged']:
+            write_report(staged / REVIEW_APPROVED, {key: receipt[key] for key in
+                         ('candidate', 'repository', 'number', 'head', 'fingerprint')})
+            return {**result, 'status': 'merged', 'message': 'GitHub merged the verified LLM pull request head.'}
+        return {**result, 'status': 'open', 'message': 'Waiting for GitHub to merge the verified LLM pull request.'}
+    except GitHubError as error:
+        return {**result, 'status': 'failed',
+                'message': f'Could not confirm LLM pull request approval. {error}'}
+    except (ValueError, KeyError, TypeError, OSError, AttributeError):
+        return {**result, 'status': 'failed',
+                'message': 'Could not confirm LLM approval from the recorded review and GitHub response.'}
 
 
 def main():

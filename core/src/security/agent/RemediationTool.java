@@ -3,7 +3,9 @@ package security.agent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.List;
 import java.util.Set;
+import security.model.Decision;
 import security.model.Dependency;
 import security.model.LlmPatch;
 import security.model.ScanEvent;
@@ -21,6 +23,17 @@ public interface RemediationTool {
      */
     ReleaseTransaction stage(ScanEvent baseline, Set<Dependency> approvedPackages)
         throws IOException, InterruptedException;
+
+    /**
+     * Opens the existing candidate for an LLM patch review, if one was published for this baseline.
+     * @param baseline current baseline observation
+     * @return pending review transaction, which the caller must close
+     * @throws IOException if the review transaction could not be opened
+     * @throws InterruptedException on cancellation
+     */
+    default Optional<ReleaseTransaction> resumeReview(ScanEvent baseline) throws IOException, InterruptedException {
+        return Optional.empty();
+    }
 
     /** A release session confined to the project worker that opened it. */
     interface ReleaseTransaction extends AutoCloseable {
@@ -50,6 +63,24 @@ public interface RemediationTool {
          * Postcondition: the transaction is unchanged.
          */
         default boolean llmAvailable() { return false; }
+
+        /**
+         * Describes a cooldown that prevented or followed a repair request.
+         * @return recorded reason, or null when none was reported
+         */
+        default String llmUnavailableReason() { return null; }
+
+        /**
+         * Returns the recorded outcomes for the candidate's model requests.
+         * @return immutable attempt evidence, possibly empty
+         */
+        default List<Decision.LlmAttempt> llmAttempts() { return List.of(); }
+
+        /**
+         * Returns the review status checked directly against GitHub.
+         * @return the candidate's PR review status, or null for a newly staged candidate
+         */
+        default Decision.SourceFix llmReview() { return null; }
 
         /**
          * Requests and stages one source repair without executing candidate code.

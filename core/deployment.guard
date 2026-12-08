@@ -12,5 +12,6 @@ RULE "10 Incomplete scan" WHEN scan_ok == false THEN block_deployment, manual_re
 RULE "11 Review suspicious source" WHEN source_review == true AND source_score >= 0.5 THEN alert;
 RULE "12 Review corroborated source" WHEN source_review == true AND source_score >= 0.5 AND source_corroborated >= 1 THEN urgent_review;
 RULE "13 Repair breaking upgrade with LLM" WHEN affected == true AND patch_available == true AND tests_passed == false AND llm_available == true AND llm_patch == false THEN llm_repair;
-RULE "14 LLM patch needs human review" WHEN llm_patch == true AND llm_patch_verified == true THEN open_fix_pr, manual_review;
+RULE "14 LLM patch needs human review" WHEN llm_patch == true AND llm_patch_verified == true AND llm_patch_approved == false THEN open_fix_pr, manual_review;
 RULE "15 Reject failed LLM patch" WHEN llm_patch == true AND llm_patch_verified == false THEN block_deployment, manual_review;
+RULE "16 Deploy approved LLM patch" WHEN llm_patch == true AND llm_patch_verified == true AND llm_patch_approved == true AND tests_passed == true AND health_ok == true AND scan_ok == true THEN deploy_patch;

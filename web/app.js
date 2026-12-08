@@ -609,7 +609,7 @@ function sourceFixStep(release) {
     release.status === 'promoted' ? 'No source publishing result is available.' : 'Source publishing requires a promotion.');
   const states = new Map([
     ['merged', 'Merged'], ['already_fixed', 'Already fixed'], ['open', 'Open'], ['queued', 'Queued'],
-    ['closed', 'Closed'], ['failed', 'Failed'],
+    ['closed', 'Closed'], ['head_changed', 'Head changed'], ['failed', 'Failed'],
   ]);
   let link;
   if (Number.isSafeInteger(fix.number) && fix.number > 0 &&
@@ -619,6 +619,26 @@ function sourceFixStep(release) {
     link.href = fix.url;
   }
   return step('Source fix', states.get(fix.status) || 'Not recorded', fix.message, release.timestamp, link);
+}
+
+function repairStep(release) {
+  const attempts = Array.isArray(release.llm_attempts) ? release.llm_attempts : [];
+  const unavailable = release.llm_unavailable_reason;
+  if (!attempts.length && !unavailable && !release.llm_patch) return [];
+  const state = attempts.some(attempt => attempt.outcome === 'ok') ? 'Recorded'
+    : attempts.length ? 'Failed' : 'Skipped';
+  const summary = unavailable || (attempts.length ? 'Gemini model requests' : 'No model requests recorded.');
+  const row = step('LLM repair', state, summary);
+  if (attempts.length) {
+    const list = element('ul', undefined, 'secondary');
+    for (const attempt of attempts) {
+      const seconds = Number(attempt.elapsed_seconds).toFixed(3);
+      const detail = [attempt.model, attempt.outcome, seconds + ' s', attempt.reason].filter(Boolean).join(' · ');
+      list.append(element('li', detail));
+    }
+    row.querySelector('.step-body').append(list);
+  }
+  return [row];
 }
 
 function checkState(result, failure = 'Failed') {
@@ -684,6 +704,7 @@ function renderRemediation() {
       update?.changes?.length ? `${update.changes.length} dependency changes in ${release.candidate || 'the candidate'}`
         : 'No version change evidence recorded.'),
     step('Tests', testsState, 'Candidate tests: ' + testsState),
+    ...repairStep(release),
     step('Health', activated === 'Failed' ? 'Failed' : preflight,
       'Preflight health: ' + preflight + ' · Post-activation health: ' + activated),
     step('Rescan', rescan, `Coverage: ${rescan} · ${release.removed_findings.length} cleared · ${release.remaining_findings.length} remaining`),
