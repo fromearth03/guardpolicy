@@ -74,7 +74,6 @@ const explanations = Object.freeze({
   'source-analyzers': 'These static analyzer results can corroborate the model signal.',
   'expand-text': 'Expand this field to read the complete recorded value.',
   shop: 'Open the public demo shop served by the active release.',
-  'nasa-credit': 'Open NASA’s visualization and learn how gravity bends light around a black hole.',
 });
 
 function markExplanation(node, id, focusable = false) {

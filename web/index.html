@@ -7,19 +7,10 @@
   <link rel="icon" href="/assets/favicon.ico" type="image/x-icon">
   <link rel="apple-touch-icon" href="/assets/sgra-icon-180.png">
   <link rel="stylesheet" href="/style.css">
-  <script defer src="/background.js"></script>
   <script defer src="/explain.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body>
-  <div class="space-background" aria-hidden="true">
-    <video id="space-video" muted autoplay loop playsinline preload="metadata"
-           poster="/assets/sgra-blackhole-poster.jpg" aria-hidden="true" data-save-data="off"></video>
-    <template id="space-video-sources">
-      <source src="/assets/sgra-blackhole.webm" type="video/webm">
-      <source src="/assets/sgra-blackhole.mp4" type="video/mp4">
-    </template>
-  </div>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s7-3.5 7-10V5l-7-3-7 3v7c0 6.5 7 10 7 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.3 4.5 2.6 18a1.7 1.7 0 0 0 1.5 2.5h15.8a1.7 1.7 0 0 0 1.5-2.5L13.7 4.5a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3h.01"/></symbol>
@@ -210,8 +201,5 @@
       </section>
     </div>
   </main>
-  <footer class="site-footer">
-    <a href="https://svs.gsfc.nasa.gov/13326" data-explain="nasa-credit">Black hole visualization: NASA's Goddard Space Flight Center / Jeremy Schnittman</a>
-  </footer>
 </body>
 </html>

@@ -23,15 +23,11 @@ STATIC = {
     '/': (WEB / 'index.html', 'text/html; charset=utf-8'),
     '/docs': (WEB / 'docs.html', 'text/html; charset=utf-8'),
     '/app.js': (WEB / 'app.js', 'text/javascript; charset=utf-8'),
-    '/background.js': (WEB / 'background.js', 'text/javascript; charset=utf-8'),
     '/style.css': (WEB / 'style.css', 'text/css; charset=utf-8'),
     '/explain.js': (WEB / 'explain.js', 'text/javascript; charset=utf-8'),
     '/assets/sgra-icon-64.png': (WEB / 'assets/sgra-icon-64.png', 'image/png'),
     '/assets/sgra-icon-180.png': (WEB / 'assets/sgra-icon-180.png', 'image/png'),
     '/assets/favicon.ico': (WEB / 'assets/favicon.ico', 'image/x-icon'),
-    '/assets/sgra-blackhole.webm': (WEB / 'assets/sgra-blackhole.webm', 'video/webm'),
-    '/assets/sgra-blackhole.mp4': (WEB / 'assets/sgra-blackhole.mp4', 'video/mp4'),
-    '/assets/sgra-blackhole-poster.jpg': (WEB / 'assets/sgra-blackhole-poster.jpg', 'image/jpeg'),
     '/assets/docs/overview.jpg': (WEB / 'assets/docs/overview.jpg', 'image/jpeg'),
     '/assets/docs/overview.json': (WEB / 'assets/docs/overview.json', 'application/json'),
     '/assets/docs/findings.jpg': (WEB / 'assets/docs/findings.jpg', 'image/jpeg'),
@@ -45,25 +41,6 @@ STATIC = {
     '/favicon.svg': (None, 'image/svg+xml'),
 }
 LOCAL_HOST = re.compile(r'(?:127\.0\.0\.1|localhost)(?::[0-9]{1,5})?', re.IGNORECASE)
-BYTE_RANGE = re.compile(r'bytes=([0-9]*)-([0-9]*)', re.IGNORECASE)
-
-
-def video_byte_range(header, size):
-    match = BYTE_RANGE.fullmatch(header.strip())
-    if not match or not size:
-        return None
-    first, last = match.groups()
-    try:
-        if first:
-            start = int(first)
-            end = min(int(last), size - 1) if last else size - 1
-            return (start, end) if start <= end else None
-        if last and (suffix := int(last)):
-            return max(0, size - suffix), size - 1
-    except ValueError:
-        # Python limits conversion of excessively large request values.
-        return None
-    return None
 
 
 def health_endpoint(url):
@@ -231,9 +208,6 @@ def serve(report: Path, port: int, release: Path | None = None, *,
     }
 
     class Handler(BaseHTTPRequestHandler):
-        # Idle or slow clients release their thread instead of exhausting the container's pid limit.
-        timeout = 20
-
         def do_GET(self):
             hosts = self.headers.get_all('Host', [])
             if len(hosts) != 1 or not LOCAL_HOST.fullmatch(hosts[0]):
@@ -244,9 +218,6 @@ def serve(report: Path, port: int, release: Path | None = None, *,
                 self.send_error(404)
                 return
             path, content_type = routes[route]
-            if content_type.startswith('video/'):
-                self.serve_video(path, content_type)
-                return
             try:
                 if route == '/favicon.svg':
                     data = FAVICON
@@ -268,57 +239,14 @@ def serve(report: Path, port: int, release: Path | None = None, *,
             except (OSError, ValueError, TypeError, KeyError):
                 self.send_error(500, 'Dashboard evidence could not be read')
                 return
-            is_page = route in ('/', '/docs')
-            if is_page and self.headers.get('Save-Data', '').strip().lower() == 'on':
-                data = data.replace(b'data-save-data="off"', b'data-save-data="on"', 1)
-            self.send_content_headers(200, content_type, len(data))
-            if is_page:
-                self.send_header('Vary', 'Save-Data')
-            self.end_headers()
-            self.wfile.write(data)
-
-        def send_content_headers(self, status, content_type, length):
-            self.send_response(status)
+            self.send_response(200)
             self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(length))
+            self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'")
-
-        def serve_video(self, path, content_type):
-            try:
-                stream = path.open('rb')
-            except FileNotFoundError:
-                self.send_error(404)
-                return
-            except OSError:
-                self.send_error(500, 'Dashboard video could not be read')
-                return
-            with stream:
-                size = os.fstat(stream.fileno()).st_size
-                ranges = self.headers.get_all('Range', [])
-                # If-Range needs a validator, which this server does not issue.
-                if not ranges or 'If-Range' in self.headers:
-                    status, start, length, content_range = 200, 0, size, None
-                elif bounds := video_byte_range(','.join(ranges), size):
-                    start, end = bounds
-                    status, length, content_range = 206, end - start + 1, f'bytes {start}-{end}/{size}'
-                else:
-                    status, start, length, content_range = 416, 0, 0, f'bytes */{size}'
-
-                try:
-                    self.send_content_headers(status, content_type, length)
-                    self.send_header('Accept-Ranges', 'bytes')
-                    if content_range:
-                        self.send_header('Content-Range', content_range)
-                    self.end_headers()
-                    stream.seek(start)
-                    while length and (chunk := stream.read(min(length, 64 * 1024))):
-                        self.wfile.write(chunk)
-                        length -= len(chunk)
-                except (BrokenPipeError, ConnectionResetError):
-                    # A browser can abandon a range when playback state changes.
-                    pass
+            self.end_headers()
+            self.wfile.write(data)
 
     with ThreadingHTTPServer(('127.0.0.1', port), Handler) as server:
         print(f'GuardPolicy dashboard at http://127.0.0.1:{server.server_port}', flush=True)
