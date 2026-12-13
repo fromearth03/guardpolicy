@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from agent.release import _link, activate, require_deployable
-from agent.sandbox_update import active_sandbox, generate_inventory
+from agent.sandbox_update import active_sandbox, generate_inventory, remove_old_candidates
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path('/state')
@@ -252,6 +252,8 @@ def initialize():
         else:
             start(current['colour'], committed)
         health('gp-proxy', committed, retry_http=True)
+    remove_old_candidates(STORE)
+    remove_old_images()
 
 
 def run_test(release):
