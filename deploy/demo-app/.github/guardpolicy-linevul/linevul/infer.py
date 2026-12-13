@@ -35,10 +35,17 @@ def build_report(functions, skipped_files, explain, top_k, *, include_source=Fal
         if probability > THRESHOLD:
             findings.extend({'file': function.file, 'line': item['line'], 'confidence': probability}
                             for item in lines)
-    return {
+    report = {
         'language': 'c-cpp', 'model': 'linevul', 'threshold': THRESHOLD,
         'functions': scored, 'findings': findings, 'skipped_files': skipped_files,
     }
+    if analyzer_findings is not None:
+        # Keep checker results in macros, globals and functions that the model could not score.
+        report['other_findings'] = [
+            {'file': file, **finding} for file, items in sorted(analyzer_findings.items()) for finding in items
+            if not any(entry['file'] == file and entry['start'] <= finding['line'] <= entry['end'] for entry in scored)
+        ]
+    return report
 
 
 def write_report(path, report):

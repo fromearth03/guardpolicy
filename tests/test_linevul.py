@@ -176,6 +176,11 @@ class ReportTests(unittest.TestCase):
                  'message': 'Message, with comma'},
             ], report['functions'][0]['analyzer_findings'])
             self.assertEqual([], report['functions'][1]['analyzer_findings'])
+            self.assertEqual([], report['other_findings'])
+            macro = findings[filename][0] | {'line': 99}
+            outside = build_report(functions, [], lambda span, top_k: (0.1, [], False), 5,
+                                   analyzer_findings={filename: [*findings[filename], macro]})
+            self.assertEqual([{'file': filename, **macro}], outside['other_findings'])
             path = root / 'report.json'
             write_report(path, report)
             self.assertEqual([], import_findings(root, path)['findings'])

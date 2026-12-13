@@ -87,7 +87,7 @@ const explanations = Object.freeze({
   'source-function': 'This shows the function location, model score and evidence for further review.',
   'source-truncated': 'The model reviewed a shortened version of this function.',
   'source-flag': 'The model score met the threshold for a closer look.',
-  'source-corroboration': 'Corroborated means a static analyzer also reported a finding in this function.',
+  'source-corroboration': 'Corroborated means the model and a static analyzer both flagged this function. Checker only means the model score was low, so a person decides.',
   'source-probability': 'This model probability helps prioritize functions for human review.',
   'source-lines': 'These are the lines ranked as suspicious by the model, with source text when available.',
   'source-analyzers': 'These static analyzer results can corroborate the model signal.',

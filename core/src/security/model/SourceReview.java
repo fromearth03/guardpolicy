@@ -58,4 +58,18 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
         }
         return count;
     }
+
+    /**
+     * Counts analyzer findings that the model score does not support: those in functions below the
+     * threshold and those outside every function, such as in a macro or a skipped function.
+     * @return number of analyzer findings that corroborated() does not count
+     */
+    public int checkerOnly() {
+        int count = report.has("other_findings") ? report.getAsJsonArray("other_findings").size() : 0;
+        for (var item : report.getAsJsonArray("functions")) {
+            var function = item.getAsJsonObject();
+            if (function.has("analyzer_findings")) count += function.getAsJsonArray("analyzer_findings").size();
+        }
+        return count - corroborated();
+    }
 }

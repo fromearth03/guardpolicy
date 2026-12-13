@@ -975,7 +975,8 @@ function functionCard(item, flagged, threshold) {
   const findings = item.analyzer_findings ?? [];
   const badges = element('div', undefined, 'function-badges');
   if (flagged) badges.append(badge('Needs review', 'warn', 'source-flag'));
-  badges.append(badge(findings.length ? 'Corroborated' : 'Model only', findings.length ? 'warn' : 'neutral', 'source-corroboration'));
+  const agreement = !findings.length ? 'Model only' : flagged ? 'Corroborated' : 'Checker only';
+  badges.append(badge(agreement, findings.length ? 'warn' : 'neutral', 'source-corroboration'));
   header.append(label, badges);
   const probability = markExplanation(element('div', undefined, 'function-score'), 'source-probability', true);
   const score = element('span', 'Model probability', 'secondary');
@@ -986,14 +987,19 @@ function functionCard(item, flagged, threshold) {
     node.append(element('h4', 'Top suspicious lines'), codeLines(item.suspicious_lines));
   }
   if (findings.length) {
-    const list = markExplanation(element('dl', undefined, 'detail-list'), 'source-analyzers', true);
-    for (const finding of findings) {
-      const severity = finding.tool === 'flawfinder' ? 'level ' + finding.severity : finding.severity;
-      list.append(detailRow(`${finding.tool} ${finding.rule_id} · Line ${finding.line} · ${severity}`, finding.message));
-    }
-    node.append(element('h4', 'Static analyzer findings', 'analyzer-heading'), list);
+    node.append(element('h4', 'Static analyzer findings', 'analyzer-heading'), analyzerList(findings));
   }
   return node;
+}
+
+function analyzerList(findings) {
+  const list = markExplanation(element('dl', undefined, 'detail-list'), 'source-analyzers', true);
+  for (const finding of findings) {
+    const severity = finding.tool === 'flawfinder' ? 'level ' + finding.severity : finding.severity;
+    const place = (finding.file ? finding.file + ' · ' : '') + 'Line ' + finding.line;
+    list.append(detailRow(`${finding.tool} ${finding.rule_id} · ${place} · ${severity}`, finding.message));
+  }
+  return list;
 }
 
 function renderSource() {
@@ -1005,6 +1011,7 @@ function renderSource() {
   $('source-commit').hidden = !review?.commit;
   $('source-files').hidden = !review?.files;
   $('source-skipped').hidden = true;
+  $('source-other').hidden = true;
   notice('source-notice', failed && review ? 'Source report unavailable. Showing the last loaded review.' : '');
   if (!review) {
     $('source-model').textContent = failed ? 'Source review unavailable.' : 'No source review recorded.';
@@ -1032,6 +1039,12 @@ function renderSource() {
     $('source-skipped').replaceChildren(...review.skipped_files.map(item =>
       element('li', typeof item === 'string' ? item : [item.file, item.reason].filter(Boolean).join(' · '))));
     $('source-skipped').hidden = false;
+  }
+  const others = review.other_findings ?? [];
+  $('source-other').hidden = !others.length;
+  if (others.length) {
+    $('source-other').replaceChildren(
+      element('h3', 'Static analyzer findings outside reviewed functions'), analyzerList(others));
   }
   if (!hasNativeFunctions) {
     for (const item of review.findings) {

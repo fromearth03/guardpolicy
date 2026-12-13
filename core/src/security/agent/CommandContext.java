@@ -609,7 +609,8 @@ final class CommandContext {
             Map.entry("llm_patch_approved", llmPatchApproved),
             Map.entry("source_review", source != null),
             Map.entry("source_score", source == null ? 0.0 : source.score()),
-            Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated())
+            Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated()),
+            Map.entry("source_checker_findings", source == null ? 0.0 : (double) source.checkerOnly())
         )));
         matched.addAll(evaluation.matchedRules());
         suppressed.addAll(evaluation.suppressed());

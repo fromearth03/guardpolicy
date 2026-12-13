@@ -68,7 +68,7 @@ class EngineRecoveryTest {
 
     @Test void sourceFixRequiresPermissionToPromote() throws Exception {
         var policy = Engine.parse(Files.readString(Path.of("core/deployment.guard")));
-        assertEquals(18, policy.size());
+        assertEquals(19, policy.size());
         var inputs = new java.util.HashMap<>(event(false).values());
         inputs.put("cvss", 0.0);
         inputs.put("tests_passed", true);
