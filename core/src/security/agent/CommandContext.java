@@ -43,6 +43,7 @@ final class CommandContext {
     private RemediationTool.ReleaseTransaction release;
     private ReleaseHistory history;
     private ScanEvent verifiedCandidate;
+    private List<String> skippedUpdates = List.of();
     private ScanEvent candidateScan;
     private String candidateName;
     private boolean coverage;
@@ -111,7 +112,7 @@ final class CommandContext {
             && (llmPatch == null || llmAttempted && hook != null)
             && (!llmPatchApproved || llmAttempted && sourceFix != null && sourceFix.status().equals("merged"))
             && (!status.equals("promoted") || (active != null && verifiedCandidate != null
-                && verifiedCandidate.complete() && verifiedCandidate.findings().isEmpty()
+                && verifiedCandidate.complete() && noNewFindings(event, verifiedCandidate)
                 && (!llmAttempted || llmPatchApproved && llmVerified())));
     }
 
@@ -161,6 +162,18 @@ final class CommandContext {
         }
     }
 
+    /**
+     * Checks the release rule for findings.
+     * @param before baseline scan
+     * @param after candidate scan
+     * @return true if the candidate is clean, or has fewer findings and none that the baseline lacks
+     */
+    static boolean noNewFindings(ScanEvent before, ScanEvent after) {
+        var old = findingKeys(before);
+        var left = findingKeys(after);
+        return left.isEmpty() || left.size() < old.size() && old.containsAll(left);
+    }
+
     private Decision decision() {
         return new Decision(event.project().toString(), event.source(), Instant.now().toString(), status,
             List.copyOf(matched), actions.stream().map(Action::name).toList(), suppressed, paths, active, hookResults,
@@ -187,7 +200,7 @@ final class CommandContext {
      * Stages a candidate, verifies it and promotes or blocks it.
      * @throws IOException if a release operation fails
      * @throws InterruptedException on cancellation
-     * Precondition: every affected package was approved by stage_patch, the sandbox is opted in, the scan is
+     * Precondition: stage_patch approved at least one affected package, the sandbox is opted in, the scan is
      * complete and the policy has no diagnostics; otherwise the method records a suppression and returns.
      * Postcondition: the release transaction is closed, which restores the baseline if activation was left open.
      */
@@ -195,8 +208,8 @@ final class CommandContext {
         assert checkRep();
         try {
             if (updater == null || event.activeRelease() == null || !policy.errors().isEmpty()
-                    || !event.complete() || !approved.containsAll(affected)) {
-                suppressed.add("stage_patch: requires opted-in sandbox, valid policy and approval for every affected package version");
+                    || !event.complete() || approved.isEmpty()) {
+                suppressed.add("stage_patch: requires opted-in sandbox, valid policy and an approved package update");
                 return;
             }
             if (event.alert() != null && event.findings().stream().noneMatch(event.alert()::matches)) {
@@ -204,8 +217,16 @@ final class CommandContext {
                 return;
             }
             boolean publishSource = false;
-            try (var transaction = updater.stage(event, Set.copyOf(approved))) {
+            RemediationTool.ReleaseTransaction staged;
+            try {
+                staged = updater.stage(event, Set.copyOf(approved));
+            } catch (RemediationTool.NoUpdateException none) {
+                reportSkipped(none.reasons());
+                return;
+            }
+            try (var transaction = staged) {
                 beginRelease(transaction);
+                reportSkipped(transaction.skipped());
                 record(Action.stage_patch);
                 llmAvailable = hook != null && transaction.llmAvailable();
                 rememberLlmEvidence();
@@ -215,7 +236,7 @@ final class CommandContext {
                 }
                 var candidate = scanCandidate();
                 boolean scanOk = candidate.complete() && coverage;
-                boolean verified = !event.findings().isEmpty() && candidate.findings().isEmpty();
+                boolean verified = !event.findings().isEmpty() && noNewFindings(event, candidate);
                 var approval = evaluate(candidateFinding(), scanOk, testsPassed, Boolean.TRUE.equals(preflightPassed), verified, false);
                 if (approval.actions().contains(Action.llm_repair)) {
                     AgentCommand.from(Action.llm_repair).execute(this);
@@ -225,6 +246,7 @@ final class CommandContext {
                 if (approval.actions().contains(Action.deploy_patch)) {
                     verifiedCandidate = candidate;
                     new AgentCommand.Promote().execute(this);
+                    requestLeftoverReview(approval);
                     publishSource = approval.actions().contains(Action.open_fix_pr);
                 } else {
                     status = "blocked";
@@ -252,6 +274,17 @@ final class CommandContext {
         } finally {
             assert checkRep();
         }
+    }
+
+    private void reportSkipped(List<String> reasons) {
+        skippedUpdates = List.copyOf(reasons);
+        if (reasons.isEmpty()) return;
+        reasons.forEach(reason -> suppressed.add("stage_patch: " + reason));
+        record(Action.manual_review);
+    }
+
+    private void requestLeftoverReview(Engine.Result approval) throws IOException, InterruptedException {
+        if (approval.actions().contains(Action.manual_review)) AgentCommand.from(Action.manual_review).execute(this);
     }
 
     private void beginRelease(RemediationTool.ReleaseTransaction transaction) {
@@ -282,7 +315,7 @@ final class CommandContext {
             testsPassed = testCandidate();
             var candidate = scanCandidate();
             boolean scanOk = candidate.complete() && coverage;
-            boolean verified = candidate.findings().isEmpty();
+            boolean verified = noNewFindings(event, candidate);
             reviewCandidateVerified = testsPassed && scanOk && verified;
             if (reviewCandidateVerified) preflightPassed = preflightCandidate();
             var approval = evaluate(candidateFinding(), scanOk, testsPassed, Boolean.TRUE.equals(preflightPassed),
@@ -290,6 +323,7 @@ final class CommandContext {
             if (approval.actions().contains(Action.deploy_patch)) {
                 verifiedCandidate = candidate;
                 new AgentCommand.Promote().execute(this);
+                requestLeftoverReview(approval);
             } else {
                 blockLlmRelease();
             }
@@ -481,12 +515,15 @@ final class CommandContext {
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("alert", event.alert());
         evidence.put("changes", dependencyChanges());
-        evidence.put("cleared", findingKeys(event));
+        var remaining = findingKeys(verifiedCandidate);
+        var cleared = findingKeys(event);
+        cleared.removeAll(remaining);
+        evidence.put("cleared", cleared);
         evidence.put("tests_passed", testsPassed);
         evidence.put("preflight_passed", preflightPassed);
         evidence.put("activation_healthy", activationHealthy);
         evidence.put("scans_complete", coverage && verifiedCandidate.complete());
-        evidence.put("remaining_findings", verifiedCandidate.findings().size());
+        evidence.put("remaining_findings", remaining);
         if (llmVerified()) {
             evidence.put("llm_patch", true);
             evidence.put("llm_patch_verified", true);
@@ -542,6 +579,7 @@ final class CommandContext {
         report.put("policy", Map.of("matchedRules", decision.matchedRules(), "actions", decision.actions()));
         report.put("removed_findings", candidateScan == null ? List.of() : removed);
         report.put("remaining_findings", after);
+        report.put("skipped_updates", skippedUpdates);
         if (decision.sourceFix() != null) report.put("source_fix", decision.sourceFix());
         report.put("update_evidence", Map.of("scope", "Live deployment", "changes", dependencyChanges(),
             "before_advisories", before.size(), "after_advisories", after.size()));
@@ -604,6 +642,8 @@ final class CommandContext {
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
             Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
+            Map.entry("remaining_findings", scored || candidateScan == null ? 0.0
+                : (double) findingKeys(candidateScan).size()),
             Map.entry("major_upgrade", majorUpgrade), Map.entry("llm_available", llmAvailable),
             Map.entry("llm_patch", llmAttempted), Map.entry("llm_patch_verified", llmVerified()),
             Map.entry("llm_patch_approved", llmPatchApproved),

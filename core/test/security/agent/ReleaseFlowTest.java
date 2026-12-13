@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /*
  * Testing strategy: scan-only and sandbox runs, complete and incomplete scans, fixed and
- * unresolved findings, valid and partially recovered policies, matching and nonmatching
+ * unresolved findings, partial fixes with and without a new advisory, no possible update, valid and partially recovered policies, matching and nonmatching
  * webhook aliases, preserved/lost candidate coverage, test failure, preflight failure,
  * healthy activation, failed activation, and rollback when the policy omits that action.
  */
@@ -25,6 +25,9 @@ class ReleaseFlowTest {
     private static final Advisory ADVISORY = new Advisory("GHSA-aaaa-bbbb-cccc", "CVE-2024-1234",
         List.of("CVE-2024-5678"), 9.0, 0.7, true, false, List.of("2"));
     private static final Finding FINDING = new Finding(BASE, ADVISORY);
+    private static final Dependency OTHER = new Dependency("npm", "other", "1");
+    private static final Finding SECOND = new Finding(OTHER, new Advisory("GHSA-dddd-eeee-ffff", null, List.of(),
+        5.0, 0.1, false, false, List.of()));
     private static final DependencyGraph GRAPH = new DependencyGraph(
         Map.of("pkg", BASE), Map.of("root", List.of("pkg")), List.of("root"));
 
@@ -83,6 +86,49 @@ class ReleaseFlowTest {
             assertFalse(scenario.calls.contains("activate"), partition);
             if (partition.equals("tests")) assertFalse(scenario.calls.contains("preflight"));
         }
+    }
+
+    @Test void partialFixIsPromotedWithAReviewRequestForWhatIsLeft() throws Exception {
+        var scenario = new Scenario();
+        scenario.secondFinding = true;
+        scenario.candidateFindings = List.of(SECOND);
+        scenario.skipped = List.of("npm other 1 was not updated: no published version has fewer known advisories");
+        scenario.hook = fakeHook("none");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("promoted", decision.status());
+        assertTrue(decision.actions().contains("manual_review"));
+        assertTrue(decision.matchedRules().contains("20 Review remaining findings"));
+        assertTrue(decision.suppressed().stream().anyMatch(note -> note.contains("npm other 1 was not updated")));
+        assertEquals(ProjectSecurityState.Health.FINDINGS, scenario.finalHealth);
+        var report = com.google.gson.JsonParser.parseString(
+            Files.readString(scenario.project.resolve("release-result.json"))).getAsJsonObject();
+        assertEquals(1, report.getAsJsonArray("removed_findings").size());
+        assertEquals(1, report.getAsJsonArray("remaining_findings").size());
+        assertEquals(1, report.getAsJsonArray("skipped_updates").size());
+    }
+
+    @Test void candidateWithANewAdvisoryIsBlockedEvenWhenItHasFewer() throws Exception {
+        var fresh = new Finding(PATCHED, new Advisory("GHSA-new", null, List.of(), 9.0, 0.1, false, false, List.of()));
+        for (var findings : List.of(List.of(fresh), List.of(SECOND, fresh))) {
+            var scenario = new Scenario();
+            scenario.secondFinding = true;
+            scenario.candidateFindings = findings;
+            var decision = scenario.run(policy(), null, true);
+            assertEquals("blocked", decision.status());
+            assertFalse(scenario.calls.contains("activate"));
+        }
+    }
+
+    @Test void noPossibleUpdateAsksForReviewAndKeepsTheBaseline() throws Exception {
+        var scenario = new Scenario();
+        scenario.noUpdate = true;
+        scenario.skipped = List.of("npm pkg 1 was not updated: no published version has fewer known advisories");
+        var decision = scenario.run(policy(), null, true);
+        assertEquals("findings", decision.status());
+        assertEquals("baseline", decision.activeRelease());
+        assertTrue(decision.actions().contains("manual_review"));
+        assertTrue(decision.suppressed().stream().anyMatch(note -> note.contains("npm pkg 1 was not updated")));
+        assertEquals(List.of("stage"), scenario.calls);
     }
 
     @Test void incompleteBaselineAndScanOnlyOrPartialPolicyDeferStaging() throws Exception {
@@ -257,6 +303,10 @@ class ReleaseFlowTest {
         boolean candidateComplete = true;
         boolean remaining;
         boolean coverage = true;
+        boolean secondFinding;
+        boolean noUpdate;
+        List<Finding> candidateFindings = List.of();
+        List<String> skipped = List.of();
         ProjectSecurityState.Health finalHealth;
         final Path project = workspace.resolve("store");
         final Path inventory = workspace.resolve("candidate").resolve("scan");
@@ -267,21 +317,24 @@ class ReleaseFlowTest {
                 boolean candidate = request.project().equals(inventory);
                 if (candidate) calls.add("rescan");
                 var dependencies = candidate && !coverage ? List.<Dependency>of()
-                    : List.of(candidate && !remaining ? PATCHED : BASE);
+                    : List.of(candidate && !remaining ? PATCHED : BASE, OTHER);
+                var baselineFindings = secondFinding ? List.of(FINDING, SECOND) : List.of(FINDING);
                 return new ScanEvent(request.source(), request.project(),
-                    candidate && !remaining ? List.of() : List.of(FINDING),
+                    candidate && !remaining ? candidateFindings : baselineFindings,
                     candidate ? Instant.EPOCH.plusSeconds(1) : Instant.EPOCH,
                     new DependencyInventory(dependencies, List.of("bom.json")), GRAPH,
                     candidate ? candidateComplete : baselineComplete, List.of(),
                     candidate || !sandbox ? null : "baseline", request.alert());
             };
             RemediationTool updater = (scan, approved) -> {
-                assertEquals(Set.of(BASE), approved);
+                assertTrue(approved.contains(BASE));
                 calls.add("stage");
+                if (noUpdate) throw new RemediationTool.NoUpdateException(skipped);
                 return new RemediationTool.ReleaseTransaction() {
                     private boolean committed;
                     @Override public String candidateName() { return "candidate"; }
                     @Override public Path inventoryPath() { return inventory; }
+                    @Override public List<String> skipped() { return skipped; }
                     @Override public boolean test() { calls.add("test"); return tests; }
                     @Override public boolean preflight() { calls.add("preflight"); return preflight; }
                     @Override public void activate() { calls.add("activate"); }

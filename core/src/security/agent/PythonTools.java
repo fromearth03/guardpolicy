@@ -91,8 +91,12 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         var args = new ArrayList<>(List.of("stage-update", project.toString(), baseline.activeRelease()));
         if (live) args.add("--allow-major-upgrade");
         JsonObject staged = invoke(input, 1800, args);
-        String candidate = staged.get("candidate").getAsString();
-        return openRelease(project, candidate, baseline.activeRelease());
+        var skipped = strings(staged, "skipped");
+        String candidate = nullable(staged, "candidate", String.class);
+        if (candidate == null) throw new NoUpdateException(skipped);
+        var release = openRelease(project, candidate, baseline.activeRelease());
+        ((PythonRelease) release).skipped = List.copyOf(skipped);
+        return release;
     }
 
     /**
@@ -263,6 +267,7 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         private String llmUnavailableReason;
         private List<Decision.LlmAttempt> llmAttempts = List.of();
         private Decision.SourceFix llmReview;
+        private List<String> skipped = List.of();
 
         private PythonRelease(Process process, String candidate) {
             this.process = process;
@@ -304,6 +309,8 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
         @Override public String candidateName() { return candidate; }
         /** {@inheritDoc} */
         @Override public Path inventoryPath() { return inventory; }
+        /** {@inheritDoc} */
+        @Override public List<String> skipped() { return skipped; }
         /** {@inheritDoc} */
         @Override public boolean majorUpgrade() { return majorUpgrade; }
         /** {@inheritDoc} */

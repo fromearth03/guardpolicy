@@ -59,6 +59,14 @@ def require_deployable(candidate):
     raise ValueError('LLM patch requires human review of the staged files before deployment.')
 
 
+def activate(store, target):
+    """Move the active pointer and remember the release that it leaves, for a later rollback."""
+    pointer = store / 'active'
+    if pointer.is_symlink() and pointer.resolve() != target.resolve():
+        _link(store / 'previous', pointer.resolve())
+    _link(pointer, target)
+
+
 def _link(pointer, target):
     temporary = pointer.with_name('.active-' + uuid.uuid4().hex)
     try:
@@ -128,7 +136,9 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
             try:
                 healthy = _check(config['health'], active, 'active')
             finally:
-                if not healthy:
+                if healthy:
+                    _link(store / 'previous', prior)
+                else:
                     _link(active, prior)
             result['status'] = 'promoted' if healthy else 'rolled_back'
             result['activation_health_ok'] = healthy

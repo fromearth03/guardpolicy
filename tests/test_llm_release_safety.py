@@ -114,7 +114,7 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                     ],
                     'changes': [{'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}],
                     'cleared': [['npm', 'marked', ADVISORY]], 'scans_complete': True,
-                    'tests_passed': True, 'remaining_findings': 0,
+                    'tests_passed': True, 'remaining_findings': [],
                 }
                 result = source_fix.SourceFix(github).publish(store, BASELINE, CANDIDATE, evidence)
                 self.assertEqual('open', result['status'], result)
@@ -143,7 +143,7 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                     with patch.object(control, 'release_dir', return_value=candidate / 'npm'), \
                             patch.object(control, 'docker') as docker:
                         control.build(CANDIDATE)
-                        docker.assert_called_once()
+                        self.assertEqual('build', docker.call_args_list[0].args[0])
                     (candidate / 'npm' / 'server.cjs').write_text(BEFORE)
                     with self.assertRaisesRegex(ValueError, 'human review'):
                         require_deployable(candidate)
@@ -176,7 +176,7 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                     'test_output_after': 'all tests passed after patch',
                     'changes': [{'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}],
                     'cleared': [['npm', 'marked', ADVISORY]], 'scans_complete': True,
-                    'tests_passed': True, 'remaining_findings': 0,
+                    'tests_passed': True, 'remaining_findings': [],
                 }
                 env = {'GP_AUTO_MERGE': '1', 'GP_REPO': github.repository,
                        'GUARDPOLICY_RELEASE_STORE': str(store), 'GUARDPOLICY_BASELINE': BASELINE,
@@ -230,3 +230,14 @@ class LlmReleaseSafetyTest(unittest.TestCase):
         self.assertTrue({'-v', '--volume', '--volumes-from', '--env-file', '--privileged'}.isdisjoint(options))
         self.assertNotIn('/run/secrets', ' '.join(options))
         self.assertNotIn('GP_GEMINI_KEY_FILE', ' '.join(options))
+
+    def test_image_cleanup_only_removes_images_of_deleted_candidates(self):
+        kept, deleted = 'candidate-aaaaaaaaaaaa', 'candidate-bbbbbbbbbbbb'
+        with TemporaryDirectory() as temporary, patch.object(control, 'STORE', Path(temporary)), \
+                patch.object(control, 'docker') as docker:
+            (Path(temporary) / 'versions' / kept).mkdir(parents=True)
+            docker.return_value.stdout = f'baseline\n{kept}\n{deleted}\n<none>\n'
+            control.remove_old_images()
+            removed = [call.args[2] for call in docker.call_args_list if call.args[:2] == ('image', 'rm')]
+        self.assertEqual([f'gp-demo-app:{deleted}'], removed)
+

@@ -68,6 +68,7 @@ const explanations = Object.freeze({
   'release-status': 'This is the last release decision. Check the pipeline for the evidence behind it.',
   checks: 'These checks show whether the scan had enough coverage to inform a release decision.',
   changes: 'Compare the dependency versions and advisory counts before and after staging.',
+  'skipped-updates': 'The agent could not update these packages. The other fixes went ahead without them.',
   'release-advisories': 'Open the list of advisories cleared or remaining in the candidate.',
   alert: 'This shows the latest pushed advisory and the installed versions it matched.',
   timeline: 'The timeline lists decisions from newest to oldest.',

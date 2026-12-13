@@ -156,6 +156,7 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                     reply(ok=healthy)
                 elif operation == 'commit' and activated and (healthy or external_checks):
                     require_deployable(staged)
+                    _link(store / 'previous', prior)
                     if external_checks:
                         _link(pointer, staged)
                     activated = False

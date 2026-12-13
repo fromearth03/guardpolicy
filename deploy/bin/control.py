@@ -14,8 +14,8 @@ from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from agent.release import _link, require_deployable
-from agent.sandbox_update import active_sandbox, generate_inventory
+from agent.release import _link, activate, require_deployable
+from agent.sandbox_update import active_sandbox, generate_inventory, remove_old_candidates
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = Path('/state')
@@ -123,6 +123,17 @@ def build(release):
     docker('build', '--file', str(ROOT / 'app.Dockerfile'), '--tag', f'gp-demo-app:{release}',
            '--label', f'{LABEL}={OWNER}', str(source))
     print(f'Built gp-demo-app:{release}', flush=True)
+    remove_old_images()
+
+
+def remove_old_images():
+    """Remove the demo images whose release folder the agent has already deleted."""
+    tags = docker('image', 'ls', '--filter', f'label={LABEL}={OWNER}', '--format', '{{.Tag}}',
+                  'gp-demo-app', capture=True, check=False).stdout or ''
+    for tag in tags.split():
+        if re.fullmatch('candidate-[0-9a-f]{12}', tag) and not (STORE / 'versions' / tag).exists():
+            # Docker refuses to remove an image that a container still uses.
+            docker('image', 'rm', f'gp-demo-app:{tag}', capture=True, check=False)
 
 
 def start(colour, release):
@@ -210,7 +221,7 @@ def rollback(baseline=None, candidate=None):
     try:
         health('gp-proxy', previous['release'], retry_http=True)
         if baseline is None:
-            _link(STORE / 'active', committed.with_name(previous['release']))
+            activate(STORE, committed.with_name(previous['release']))
     except (RuntimeError, OSError):
         if baseline is None:
             install_route(current)
@@ -234,11 +245,15 @@ def initialize():
             _link(STORE / 'active', baseline)
         committed = active_sandbox(STORE).name
         current = route()
+        if current.get('previous') and not (STORE / 'previous').is_symlink():
+            _link(STORE / 'previous', STORE / 'versions' / current['previous']['release'])
         if current.get('release') != committed:
             rollback(committed, current.get('release'))
         else:
             start(current['colour'], committed)
         health('gp-proxy', committed, retry_http=True)
+    remove_old_candidates(STORE)
+    remove_old_images()
 
 
 def run_test(release):
