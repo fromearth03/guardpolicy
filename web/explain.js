@@ -54,6 +54,8 @@ const explanations = Object.freeze({
   'col-package': 'This shows the affected package, its ecosystem and the installed version.',
   'col-advisory': 'This identifies the advisory and its CVE when available. The ID opens the public advisory record.',
   'col-cvss': 'CVSS scores the severity of the underlying flaw on a scale from 0 to 10.',
+  'finding-kev': 'CISA lists this CVE as used in real attacks. The agent blocks deployment and asks for an urgent review.',
+  'finding-exploit': 'Exploit-DB has public code that attacks this CVE.',
   'col-epss': 'EPSS estimates the probability of exploitation in the next 30 days.',
   'col-policy': 'This is the primary action selected for the advisory. The expanded row shows all matching actions.',
   'repair-card': 'This shows the latest repair attempts, budget signals, cool-down and pull request state.',

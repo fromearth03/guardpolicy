@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from agent.feeds import cvss3, normalize_advisory, Feeds
@@ -39,7 +40,7 @@ class FeedTests(unittest.TestCase):
             {'status': 'OK', 'data': [{'cve': identifier, 'epss': None}]},
         ]
         inventory = Inventory((Dependency('npm', 'demo', '1.0.0', 'bom.json'),), ('bom.json',), ())
-        result = Feeds().scan(inventory)
+        result = Feeds(lists=SimpleNamespace(mark=lambda findings: [])).scan(inventory)
         self.assertTrue(result['lookup_complete'])
         self.assertEqual(identifier, result['findings'][0]['id'])
         self.assertIsNone(result['findings'][0]['epss'])

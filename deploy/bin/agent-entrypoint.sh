@@ -18,6 +18,10 @@ set -- run --project /state/releases --webhook "$GP_REPO" /state/releases \
 if [ "${GP_DELAY_FIRST_SCAN:-1}" = 1 ]; then
     set -- "$@" --delay-first-scan
 fi
+# The demo shop is reachable from the internet, so rule 03 applies unless GP_EXPOSED=0.
+if [ "${GP_EXPOSED:-1}" = 1 ]; then
+    set -- "$@" --exposed
+fi
 exec java -ea -Xms8m -Xmx128m -Xss384k -XX:+UseSerialGC -XX:ActiveProcessorCount=2 \
     -XX:ReservedCodeCacheSize=24m -XX:MaxMetaspaceSize=48m \
     -cp 'core/build/classes:core/lib/*' security.AgentMain "$@"

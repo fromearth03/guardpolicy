@@ -322,6 +322,8 @@ function scoreCell(score) {
   return node;
 }
 
+const yesNo = value => value === true ? 'Yes' : value === false ? 'No' : 'Unknown';
+
 function findingDetails(item, detailId) {
   const row = element('tr', undefined, 'finding-details');
   row.id = detailId;
@@ -332,6 +334,8 @@ function findingDetails(item, detailId) {
   const fields = element('dl', undefined, 'detail-list');
   fields.append(
     detailRow('Fixed versions', element('code', item.fixed_versions?.join(', ') || 'None listed')),
+    detailRow('Attacks seen (CISA KEV)', yesNo(item.kev)),
+    detailRow('Public exploit (Exploit-DB)', yesNo(item.public_exploit)),
     detailRow('Actions', item.policy?.actions?.map(humanize).join(', ') || 'None recorded'),
     detailRow('Matched rules', item.policy?.matchedRules?.join(', ') || 'None'),
   );
@@ -390,6 +394,8 @@ function renderRows() {
     const finding = element('td');
     finding.append(advisoryLink(item.id));
     if (item.cve && item.cve !== item.id) finding.append(advisoryLink(item.cve));
+    if (item.kev === true) finding.append(badge('Attacks seen', 'critical', 'finding-kev'));
+    if (item.public_exploit === true) finding.append(badge('Public exploit', 'warn', 'finding-exploit'));
     if (item.summary) {
       const summary = element('small', item.summary, 'summary-snippet');
       summary.title = item.summary;
