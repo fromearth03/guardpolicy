@@ -38,6 +38,11 @@ notices. Missing optional risk data stays unknown in the report. The assignment 
 take zero or false for unavailable scores and flags. The scan gate blocks findings
 and incomplete scans regardless of their score.
 
+The public dashboard also links to `/admin`. GitHub users with write access to the
+configured repository can change agent settings, rotate credentials, validate deployment
+policy, and review the audit log.
+See [Admin setup and local development](docs/admin.md).
+
 | Ecosystem | Inputs |
 |---|---|
 | npm | package-lock.json or npm-shrinkwrap.json |
@@ -142,6 +147,15 @@ and readiness logic as a hook.
 [Architecture](docs/architecture.md) · [Verification results](docs/verification.md) · [Bug log](docs/bug-log.md)
 
 For the Docker blue/green demo with webhook-triggered repair, see the [live deployment kit](deploy/README.md).
+
+## LLM repair for breaking npm upgrades
+
+In the live demo, GuardPolicy checks newer major versions when no published
+same-major candidate clears OSV. If the staged update breaks the app tests,
+the agent can ask Gemini for a source repair and rerun the tests in the isolated
+container. A verified repair opens a human-review PR and leaves the baseline
+active. Configure the optional key and model settings in the deployment kit.
+[Repair flow and safety limits](docs/llm-repair.md)
 
 ## Research
 

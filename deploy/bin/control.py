@@ -14,7 +14,7 @@ from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
-from agent.release import _link
+from agent.release import _link, require_deployable
 from agent.sandbox_update import active_sandbox, generate_inventory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,8 +28,8 @@ OWNER = 'live-deploy'
 COLOURS = ('blue', 'green')
 
 
-def docker(*args, capture=False, check=True):
-    return subprocess.run(['docker', *args], text=True, check=check,
+def docker(*args, capture=False, check=True, timeout=None):
+    return subprocess.run(['docker', *args], text=True, check=check, timeout=timeout,
                           stdout=subprocess.PIPE if capture else None,
                           stderr=subprocess.PIPE if capture else None)
 
@@ -118,13 +118,15 @@ def inactive():
 
 
 def build(release):
+    source = release_dir(release)
+    require_deployable(source.parent)
     docker('build', '--file', str(ROOT / 'app.Dockerfile'), '--tag', f'gp-demo-app:{release}',
-           '--label', f'{LABEL}={OWNER}', str(release_dir(release)))
+           '--label', f'{LABEL}={OWNER}', str(source))
     print(f'Built gp-demo-app:{release}', flush=True)
 
 
 def start(colour, release):
-    release_dir(release)
+    require_deployable(release_dir(release).parent)
     existing = inspect(colour)
     if existing and existing['release'] == release:
         if not existing['running']:
@@ -166,6 +168,7 @@ def health(host, release, *, retry_http=False):
 
 
 def switch(release):
+    require_deployable(release_dir(release).parent)
     current = route()
     colour = inactive()
     if active_sandbox(STORE).name != current.get('release'):
@@ -246,11 +249,17 @@ def run_test(release):
     if inspect(idle):
         docker('rm', '-f', container(idle))
     source = Path(os.environ['GP_HOST_STATE']) / 'releases/versions' / release / 'npm'
-    docker('run', '--rm', '--name', 'gp-test', '--network', 'none', '--memory', '104m', '--memory-swap', '104m',
-           '--pids-limit', '32', '--read-only', '--tmpfs', '/tmp:size=4m,mode=1777', '--cap-drop', 'ALL',
-           '--security-opt', 'no-new-privileges', '--user', 'node', '--label', f'{LABEL}={OWNER}',
-           '--mount', f'type=bind,src={source},dst=/shop,readonly', '--workdir', '/shop',
-           '--env', 'npm_config_cache=/tmp/npm', NODE, 'timeout', '60', 'npm', '--ignore-scripts', 'test')
+    try:
+        docker('run', '--rm', '--name', 'gp-test', '--network', 'none', '--cpus', '1', '--memory', '104m',
+               '--memory-swap', '104m', '--pids-limit', '32', '--read-only', '--log-driver', 'none',
+               '--tmpfs', '/tmp:size=4m,mode=1777', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+               '--user', 'node', '--label', f'{LABEL}={OWNER}',
+               '--mount', f'type=bind,src={source},dst=/shop,readonly', '--workdir', '/shop',
+               '--env', 'npm_config_cache=/tmp/npm', NODE, 'timeout', '60', 'npm', '--ignore-scripts', 'test',
+               timeout=75)
+    except subprocess.TimeoutExpired:
+        docker('rm', '-f', 'gp-test', check=False, timeout=10)
+        raise RuntimeError('The isolated test container exceeded its time limit') from None
 
 
 def main():

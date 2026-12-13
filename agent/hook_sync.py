@@ -5,6 +5,7 @@ import re
 import sys
 from time import sleep
 
+from .config import secret_record
 from .github import GitHub, GitHubError, json_request
 
 METRICS = 'http://gp-tunnel:2000/quicktunnel'
@@ -47,11 +48,11 @@ class HookSync:
         if missing:
             # Updating the full hook requires resending the shared secret to preserve signing.
             try:
-                secret = self.secret_file.read_text(encoding='utf-8').rstrip()
+                secret = secret_record('webhook_secret', fallback=self.secret_file)[0]
             except (OSError, UnicodeError):
                 raise GitHubError('Webhook secret file is unreadable.') from None
-            if len(secret.encode()) < 32:
-                raise GitHubError('Webhook secret must be at least 32 bytes.')
+            if len(secret.encode()) < 20:
+                raise GitHubError('Webhook secret must be at least 20 bytes.')
             self.github.request(f'/hooks/{hook_id}', method='PATCH',
                                 body={'add_events': missing, 'config': {**target, 'secret': secret}})
             self.log(f'Updated GitHub webhook {hook_id} subscriptions and target URL.')

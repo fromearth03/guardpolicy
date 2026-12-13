@@ -27,6 +27,9 @@ run_case() (
     mkdir -p "$GP_ROOT/state/proxy" "$GP_ROOT/secrets"
     install -m 600 "$(dirname "$GP_ROOT")/secrets/webhook-secret" "$GP_ROOT/secrets/webhook-secret"
     install -m 600 /dev/null "$GP_ROOT/secrets/github-token"
+    install -m 600 /dev/null "$GP_ROOT/secrets/gemini-api-key"
+    install -m 600 /dev/null "$GP_ROOT/secrets/github-oauth-client-secret"
+    install -d -m 700 "$GP_ROOT/secrets/admin"
     cleanup() {
         local result=$?
         if [[ $result != 0 ]]; then
@@ -36,6 +39,13 @@ run_case() (
         return "$result"
     }
     trap cleanup EXIT
+    # Keep this proof focused on the ordinary lodash promotion and rollback.
+    "${compose[@]}" up -d --no-build proxy
+    "${compose[@]}" run --rm --no-deps --entrypoint /bin/sh agent -ec '
+        sed -i "s/\"marked\": \"2.1.3\"/\"marked\": \"4.0.10\"/" deploy/demo-app/package.json
+        sed -i "s/const marked =/const { marked } =/" deploy/demo-app/server.cjs
+        exec deploy/bin/initialize.sh
+    '
     "${compose[@]}" up -d --no-build proxy agent dashboard smee
     echo "Scenario $scenario at $(date -u +%FT%TZ)"
 
@@ -128,6 +138,7 @@ PY
 import json
 import sys
 limits = {}
+published = {'/gp-proxy': {'127.0.0.1:18080', '127.0.0.1:8765'}, '/gp-agent': {'127.0.0.1:18766'}}
 with open(sys.argv[1]) as stream:
     for line in stream:
         name, limit, bindings, oom = line.split()
@@ -135,7 +146,7 @@ with open(sys.argv[1]) as stream:
         limits[name] = int(limit)
         urls = {binding['HostIp'] + ':' + binding['HostPort']
                 for group in (json.loads(bindings) or {}).values() for binding in group}
-        assert urls == ({'127.0.0.1:18080', '127.0.0.1:8765'} if name == '/gp-proxy' else set()), line
+        assert urls == published.get(name, set()), line
 steady = sum(limits.values())
 testing = steady - min(limits['/gp-app-blue'], limits['/gp-app-green']) + 104 * 1024 * 1024
 assert max(steady, testing) <= 450_000_000, (steady, testing)

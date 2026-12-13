@@ -1,0 +1,182 @@
+LLM repair, Phase A partitions
+
+Python
+
+tests/test_llm_repair.py (GeminiRepairTest)
+- test_valid_patch_requests_json_with_bounded_untrusted_release_notes: valid
+  candidate and default model, JSON response mode, complete repair evidence,
+  dedicated untrusted notes section with a UTF-8 byte cap and a discarded tail.
+- test_retryable_http_errors_fall_back_in_configured_order: HTTP 429, 503 and
+  404 on the first model, followed by success on the next configured model.
+- test_timeout_falls_back_to_next_model: timed-out first response, next model
+  succeeds.
+- test_all_models_fail_and_return_no_patch: all configured models fail, no
+  proposal is returned.
+- test_malformed_http_or_model_json_is_rejected: invalid HTTP response JSON,
+  invalid model text JSON, or valid JSON missing required patch fields.
+- test_forbidden_paths_are_rejected_even_if_listed_as_source: mixed valid and
+  forbidden entries. Covers test files and directories, npm manifest and
+  lockfiles, GitHub configuration, Dockerfiles, deployment files, absolute
+  paths and parent traversal.
+- test_source_outside_allowlist_is_rejected: plausible app source path absent
+  from the supplied source files.
+- test_inclusive_file_count_and_combined_utf8_byte_limits: five files at
+  65,536 UTF-8 bytes, six files at that byte limit, and five files one byte
+  over the limit. Non-ASCII contents distinguish bytes from characters.
+- test_cache_reuses_same_input_after_restart_even_at_cap: completed proposal
+  is reused across clients with the same state directory and no remaining
+  attempts.
+- test_changed_cache_inputs_make_new_requests: change only the package, from
+  version, to version, failing output, or source contents. Each change misses
+  the cache.
+- test_daily_cap_counts_failed_attempts_and_survives_restart: 429 and 503
+  consume two attempts. The current client and a new client cannot make a
+  third call for uncached input.
+- test_missing_or_empty_key_disables_gemini: absent or whitespace-only key
+  file disables repair without contacting Gemini.
+- test_key_is_header_only_and_absent_from_diagnostics_and_results: the key is
+  sent via x-goog-api-key. The fake echoes it in an HTTP error and a model
+  explanation. URL, other headers, payload, logs, console and result stay clean.
+
+tests/test_llm_upgrade_plan.py (LlmUpgradePlanTest)
+- test_verified_same_major_wins_without_querying_new_major: both majors
+  published, verified same-major release keeps the existing plan shape and
+  wins before any cross-major lookup.
+- test_verified_new_major_is_marked_when_same_major_is_unavailable_or_vulnerable:
+  missing same-major release or a published same-major release that OSV says
+  is vulnerable. OSV clears the published cross-major candidate.
+- test_rejects_unpublished_or_unverified_major: listed fix is unpublished,
+  still vulnerable, or cannot be checked by OSV.
+- test_osv_can_verify_published_major_beyond_unavailable_listed_fix: listed
+  major fix is unavailable but a later published release is clear.
+
+tests/test_llm_release_safety.py (LlmReleaseSafetyTest)
+- test_verified_llm_patch_stays_open_with_auto_merge_enabled: otherwise
+  mergeable PR and PR awaiting required checks, each with GP_AUTO_MERGE=1
+  and repository auto-merge enabled. The verified source and dependency
+  changes are published for review, with model, before and after output,
+  diff and advisory evidence. Baseline remains active.
+- test_candidate_test_container_has_no_network_or_secret_mounts_and_is_bounded:
+  Docker command selects no network, a read-only root, only the candidate
+  bind mount, no inherited secrets, and CPU, memory, PID and time bounds.
+
+Java
+
+core/test/security/LlmRepairPolicyTest.java
+- brokenUpgradeRequestsRepairOnlyWhenEveryPredicateIsTrue: all five repair
+  predicates hold, then each is flipped alone. Both major and same-major
+  breaking upgrades may request repair under the stated rule.
+- verifiedLlmPatchRequiresHumanReviewEvenAtDeploymentBoundary: ordinary
+  deployable candidate versus verified LLM candidate with the same deployment
+  evidence. Only the ordinary candidate can deploy.
+- failedLlmPatchBlocksAndRequiresReviewWithoutOpeningPullRequest: failed
+  verification overrides otherwise complete deployment evidence.
+- customDeploymentRuleCannotBypassLlmBoundary: custom rule explicitly matches
+  the verified LLM candidate and requests deploy_patch. The engine denies it.
+- llmAttributesAreBooleansWithFalseDefaultsForLegacyEvents: absent new fields
+  default false. Each new field rejects a string in place of a boolean.
+
+core/test/security/LlmPatchTest.java
+- rejectsPathsOutsideAppSource: test, manifest, lockfile, GitHub configuration,
+  Dockerfile, deployment, absolute path and parent traversal partitions.
+- enforcesFileCountAndAggregateUtf8SizeAtInclusiveLimits: exactly five files
+  and 65,536 bytes are accepted. One extra UTF-8 byte or a sixth small file is
+  rejected.
+- constructorAndAccessorKeepSourceFilesImmutable: mutating the constructor
+  input or trying to mutate the returned map cannot change the patch.
+
+core/test/security/agent/LlmRepairFlowTest.java
+- verifiedRepairOpensPullRequestWithoutActivatingCandidate: isolated tests
+  fail, a proposal is applied, and the isolated retest passes. Java publishes
+  the LLM review flag to an auto-merge-enabled hook and retains the baseline
+  without invoking activation. The Python publication test checks GitHub calls.
+- failingRetestBlocksAndNeverPublishes: a proposal is applied but the isolated
+  retest fails, so Java blocks and requests review with no PR.
+- exhaustedRepairsBlockWithoutRetesting: the tool is available but returns no
+  proposal. Java blocks for review without a retest or PR.
+- unavailableLlmBlocksWithoutRequestingRepair: failed candidate tests with
+  repair disabled. Java blocks for review without invoking repair or PR.
+
+Phase B compatibility
+
+The existing Python planner suite requires that calls without an explicit
+allow_major_upgrade option retain the same-major-only behavior. The new
+tests exercise the opt-in planner path.
+
+EngineRecoveryTest.sourceFixRequiresPermissionToPromote asserts exactly
+12 rules in core/deployment.guard. Adding the three specified rules while
+preserving the existing rules changes the count to 15. That existing test
+needs a Phase B adjustment to run green against the expanded default policy.
+
+Phase B integration partitions
+
+tests/test_llm_session.py
+- test_applied_patch_cannot_be_activated_after_session_restart: fake Gemini
+  proposal reaches the release protocol and writes source only to the staged
+  app. The persistent marker rejects activation in a new session, local
+  promotion, and the Docker build, start, and switch commands.
+- test_notes_use_npm_repository_and_limit_the_version_range: npm repository
+  metadata points to GitHub. Include releases strictly after the installed
+  version through the staged version, excluding later and baseline notes.
+
+Phase C regression partitions
+
+tests/test_llm_repair.py
+- Default priority and 60-second timeout, a configured one-second timeout,
+  fallback after HTTP 429, 503, 404 and 500, malformed JSON, rejected files
+  with a validation reason, then a valid proposal. Every request records
+  model, outcome and elapsed seconds without the key or response.
+- A failed scan starts a 30-minute cool-down. A new client at five minutes
+  makes no request. At expiry, the next proposal can succeed. Cached proposals
+  retain their attempt evidence and still work after the daily cap.
+
+tests/test_llm_release_safety.py and tests/test_llm_session.py
+- The fake GitHub reads the exact published PR number. Open, merged with
+  matching head, merged with different head, closed without merge, and locally
+  changed candidate exercise the persistent gate. The PR body contains attempt
+  evidence. Only matching approval permits the unchanged staged files through
+  the deployment guard.
+- The release protocol returns the request budget and the successful attempt.
+
+core/test/security/LlmRepairPolicyTest.java and
+core/test/security/agent/LlmRepairFlowTest.java
+- Rule 16 permits deployment only when patch, verification, approval, tests,
+  health and scan checks pass. Deny-overrides still applies. Rule 14 does not
+  reopen review after approval.
+- Matching merge reuses the candidate and runs test, scan and blue/green
+  checks. Failed proxy health rolls back. Merged with a different head and
+  closed unmerged both require manual review and skip all deployment hooks.
+- Model attempts reach the decision record and source publishing evidence.
+- EngineRecoveryTest.sourceFixRequiresPermissionToPromote keeps its existing
+  checks and expects the 16-rule default policy.
+
+The Phase C Python and JUnit regressions were run before production changes.
+They exposed the old model priority and timeout, missing attempt evidence
+and cool-down, unknown policy attribute, and staging of a replacement
+candidate in place of the published one. All API responses use fixtures.
+
+Phase D regression partitions
+
+tests/test_llm_repair.py
+- test_cache_reuses_failure_despite_volatile_test_output. Prime the cache with
+  one fake Gemini request and restart the client. Vary only timings, then vary
+  timings together with ANSI formatting, the temp path, and trailing whitespace.
+  Each variant reuses one cache file and makes zero requests on the second run.
+  The first prompt contains the raw output, and the existing changed-input test
+  still requires a cache miss for a different failure, source, or upgrade.
+- test_daily_cap_counts_failed_attempts_and_survives_restart. Two failed
+  requests fill the cap. With the cool-down disabled, a new client reports one
+  daily_cap_reached entry for uncached input and makes zero requests.
+- test_all_failures_start_persistent_cooldown_and_retry_after_expiry. A new client
+  during the cool-down reports one cooldown entry with the UTC expiry and makes
+  zero additional requests. A request can succeed at expiry.
+
+tests/test_llm_session.py
+- test_release_ready_includes_cooldown_attempt_when_repair_is_unavailable.
+  An active cool-down reaches the Java release protocol on its initial response,
+  without a repair operation or a Gemini request.
+
+Before the fixes, the timing variants made a second request and the three
+blocked paths returned empty attempt lists. The sandbox denied loopback socket
+creation, so these assertion failures and the subsequent passes were verified
+with a temporary in-process transport stub using the same scripted responses.

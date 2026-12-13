@@ -1,11 +1,16 @@
 package security.agent;
 
 import com.google.gson.JsonParser;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
@@ -153,6 +158,42 @@ class AgentSupervisorTest {
             assertEquals(17L, event.alert().number());
             assertEquals(204, webhook.accept(body, signature(secret, body), "dependabot_alert", UUID.randomUUID().toString()));
             assertNull(seen.poll(150, TimeUnit.MILLISECONDS));
+        }
+    }
+
+    @Test void reloadsPolicyAndSigningSecretWhileServingLocalValidation() throws Exception {
+        Path project = temporary.resolve("project");
+        String first = "RULE \"First\" WHEN affected == true THEN alert;";
+        String second = "RULE \"Second\" WHEN affected == true THEN alert;";
+        var active = new AtomicReference<>(first);
+        byte[] original = "test-original-signing-secret".getBytes(UTF_8);
+        byte[] rotated = "rotated secret value ".getBytes(UTF_8);
+        var secret = new AtomicReference<>(original);
+        var scans = new AtomicInteger();
+        try (var supervisor = new AgentSupervisor(List.of(project), () -> Engine.parseRecovering(active.get()),
+                 request -> event(request, Instant.EPOCH.plusSeconds(scans.incrementAndGet())),
+                 null, false, temporary.resolve("hot-reload.json"), null);
+             var webhook = new WebhookServer("127.0.0.1", 0, secret::get, Map.of("owner/project", project),
+                 supervisor, true);
+             var http = HttpClient.newHttpClient()) {
+            assertEquals(List.of("First"), supervisor.scanNow(project).get(2, TimeUnit.SECONDS).matchedRules());
+            active.set(second);
+            assertEquals(List.of("Second"), supervisor.scanNow(project).get(2, TimeUnit.SECONDS).matchedRules());
+
+            byte[] ping = "{}".getBytes(UTF_8);
+            assertEquals(204, webhook.accept(ping, signature(original, ping), "ping", null));
+            secret.set(rotated);
+            assertEquals(403, webhook.accept(ping, signature(original, ping), "ping", null));
+            assertEquals(204, webhook.accept(ping, signature(rotated, ping), "ping", null));
+
+            var endpoint = URI.create("http://127.0.0.1:" + webhook.port() + "/internal/policy/validate");
+            var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(3))
+                .POST(HttpRequest.BodyPublishers.ofString(second)).build();
+            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            var validation = JsonParser.parseString(response.body()).getAsJsonObject();
+            assertTrue(validation.get("valid").getAsBoolean());
+            assertEquals("Second", validation.getAsJsonArray("rules").get(0).getAsJsonObject().get("name").getAsString());
         }
     }
 

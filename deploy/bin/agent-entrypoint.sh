@@ -10,9 +10,11 @@ fi
 log=$(mktemp /state/reports/agent-events-XXXXXXXX.json)
 # DecisionLog requires a fresh path. mktemp reserved the unique name.
 rm "$log"
+interval=$(python3 -m agent scan-interval)
+python3 -m agent webhook --bind 0.0.0.0 --port 8766 --webhook-upstream-port 8768 &
 set -- run --project /state/releases --webhook "$GP_REPO" /state/releases \
-    --webhook-bind 0.0.0.0 --webhook-secret-file /run/secrets/webhook-secret \
-    --interval-seconds "${GP_SCAN_INTERVAL:-300}" --sandbox --deploy-hook /opt/guardpolicy/deploy/hook.json --log "$log"
+    --webhook-bind 0.0.0.0 --webhook-port 8768 --webhook-secret-file /run/secrets/webhook-secret \
+    --interval-seconds "$interval" --sandbox --deploy-hook /opt/guardpolicy/deploy/hook.json --log "$log"
 if [ "${GP_DELAY_FIRST_SCAN:-1}" = 1 ]; then
     set -- "$@" --delay-first-scan
 fi

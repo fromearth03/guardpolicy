@@ -9,9 +9,11 @@ import java.nio.file.Path;
 import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import security.PolicyCli;
 import security.model.WebhookAlert;
 import security.model.WorkflowRun;
 
@@ -65,10 +67,57 @@ public final class WebhookServer implements AutoCloseable {
     public WebhookServer(String address, int port, byte[] secret, Map<String, Path> repositories,
                          AgentSupervisor supervisor) throws IOException {
         dispatcher = new Dispatcher(secret, repositories, supervisor);
-        server = HttpServer.create(new InetSocketAddress(address, port), 16);
-        server.createContext("/webhook/github", this::receive);
-        server.setExecutor(threads);
-        server.start();
+        server = start(address, port, false);
+    }
+
+    /**
+     * Binds a listener that reads the current signing secret on each delivery.
+     * @param address local bind address
+     * @param port valid TCP port, or zero for a transient port
+     * @param secret supplier of a secret with at least 20 bytes, or an empty array when unavailable
+     * @param repositories lowercase repository names mapped to watched paths
+     * @param supervisor running agent supervisor
+     * @param policyValidation whether to expose policy validation to loopback in the same container
+     * @throws IOException if the socket cannot be bound
+     * Postcondition: deliveries require a signature with the current secret.
+     */
+    public WebhookServer(String address, int port, Supplier<byte[]> secret, Map<String, Path> repositories,
+                         AgentSupervisor supervisor, boolean policyValidation) throws IOException {
+        dispatcher = new Dispatcher(secret, repositories, supervisor);
+        server = start(address, port, policyValidation);
+    }
+
+    private HttpServer start(String address, int port, boolean policyValidation) throws IOException {
+        var listener = HttpServer.create(new InetSocketAddress(address, port), 16);
+        listener.createContext("/webhook/github", this::receive);
+        if (policyValidation) listener.createContext("/internal/policy/validate", WebhookServer::validatePolicy);
+        listener.setExecutor(threads);
+        listener.start();
+        return listener;
+    }
+
+    private static void validatePolicy(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            if (!exchange.getRemoteAddress().getAddress().isLoopbackAddress()
+                    || !exchange.getRequestURI().getPath().equals("/internal/policy/validate")) {
+                exchange.sendResponseHeaders(404, -1);
+                return;
+            }
+            if (!exchange.getRequestMethod().equals("POST")) {
+                exchange.sendResponseHeaders(405, -1);
+                return;
+            }
+            byte[] result;
+            try {
+                result = PolicyCli.validate(exchange.getRequestBody()).getBytes(StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException error) {
+                exchange.sendResponseHeaders(413, -1);
+                return;
+            }
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, result.length);
+            exchange.getResponseBody().write(result);
+        }
     }
 
     /**
@@ -110,7 +159,7 @@ public final class WebhookServer implements AutoCloseable {
 
     /** Validates deliveries and serializes deduplication with queue admission. */
     static final class Dispatcher {
-        private final byte[] secret;
+        private final Supplier<byte[]> secret;
         private final Map<String, Path> repositories;
         private final AgentSupervisor supervisor;
         private final LinkedHashMap<String, Receipt> deliveries = new LinkedHashMap<>();
@@ -133,11 +182,20 @@ public final class WebhookServer implements AutoCloseable {
          * Postcondition: later edits to the inputs cannot affect validation.
          */
         Dispatcher(byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor) {
-            if (secret.length < 32 || repositories.isEmpty())
-                throw new IllegalArgumentException("Webhooks require at least a 32-byte secret and a repository mapping");
-            this.secret = secret.clone();
+            this(fixedSecret(secret), repositories, supervisor);
+        }
+
+        private Dispatcher(Supplier<byte[]> secret, Map<String, Path> repositories, AgentSupervisor supervisor) {
+            if (repositories.isEmpty()) throw new IllegalArgumentException("Webhooks require a repository mapping");
+            this.secret = Objects.requireNonNull(secret);
             this.repositories = Map.copyOf(repositories);
             this.supervisor = Objects.requireNonNull(supervisor);
+        }
+
+        private static Supplier<byte[]> fixedSecret(byte[] secret) {
+            if (secret.length < 32) throw new IllegalArgumentException("Webhooks require at least a 32-byte secret");
+            byte[] copy = secret.clone();
+            return () -> copy;
         }
 
         /**
@@ -151,7 +209,9 @@ public final class WebhookServer implements AutoCloseable {
          */
         int accept(byte[] body, String signature, String event, String delivery) {
             if (body.length == 0 || body.length > MAX_BODY) return 413;
-            String digest = sign(body);
+            byte[] current = secret.get();
+            if (current.length < 20) return 503;
+            String digest = sign(body, current);
             if (signature == null || !MessageDigest.isEqual(("sha256=" + digest).getBytes(StandardCharsets.US_ASCII),
                     signature.getBytes(StandardCharsets.US_ASCII))) return 403;
             boolean sourceReview = "workflow_run".equals(event);
@@ -252,7 +312,7 @@ public final class WebhookServer implements AutoCloseable {
             return value.getAsString();
         }
 
-        private String sign(byte[] body) {
+        private static String sign(byte[] body, byte[] secret) {
             try {
                 Mac mac = Mac.getInstance("HmacSHA256");
                 mac.init(new SecretKeySpec(secret, "HmacSHA256"));

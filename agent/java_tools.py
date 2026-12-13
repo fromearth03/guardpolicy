@@ -5,8 +5,10 @@ import sys
 
 from .controller import scan, scan_data, write_report
 from .inventory import _purl_dependency, _text
-from .release import _check, _link, locked_release
+from .llm_repair import GeminiRepairClient, app_sources, apply_patch, npm_release_notes
+from .release import REVIEW_ONLY, _check, _link, locked_release, require_deployable, review_path
 from .sandbox_update import active_sandbox
+from .source_fix import RELEASE, check_review
 
 
 def raw_scan(project, sandbox, *, publish_live_report=False):
@@ -68,7 +70,23 @@ def dependency_graph(root, inventory):
     return graph
 
 
-def release_session(store: Path, candidate: str, baseline: str, *, external_checks=False):
+def review_session(store: Path, baseline: str):
+    """Resume the published candidate for this active baseline, if one exists."""
+    if not RELEASE.fullmatch(baseline):
+        raise ValueError('Invalid review baseline name')
+    path = review_path(store, baseline)
+    try:
+        receipt = json.loads(path.read_text())
+    except FileNotFoundError:
+        print('{}', flush=True)
+        return
+    candidate = receipt['candidate']
+    if not RELEASE.fullmatch(candidate) or candidate == baseline:
+        raise ValueError('Invalid review candidate name')
+    release_session(store, candidate, baseline, external_checks=True, review=receipt)
+
+
+def release_session(store: Path, candidate: str, baseline: str, *, external_checks=False, review=None):
     """Hold the legacy release lock for one Java-controlled check and activation transaction."""
     config = None if external_checks else json.loads((store / 'checks.json').read_text())
     expected = active_sandbox(store)
@@ -82,12 +100,37 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
         staged_scan = (staged / 'scan').resolve(strict=True)
         if staged_scan.parent != staged or not staged_scan.is_dir():
             raise ValueError('Candidate scan directory must be a direct child of the release')
+        plan_file = staged / 'update-plan.json'
+        changes = json.loads(plan_file.read_text()) if external_checks and plan_file.is_file() else []
+        npm_changes = [change for change in changes if change['ecosystem'] == 'npm']
+        npm_changes.sort(key=lambda change: not change.get('major_upgrade', False))
+        client = GeminiRepairClient(store / 'llm-repair') if npm_changes and review is None else None
+        unavailable_reason, skipped_attempts = client.cooldown_status() if client is not None else (None, [])
+        llm_available = client is not None and client.configured and unavailable_reason is None
         tests = preflight = activated = healthy = False
         try:
-            reply(project=str(staged_scan))
+            ready = {'project': str(staged_scan), 'candidate': candidate,
+                     'major_upgrade': any(item.get('major_upgrade') for item in changes),
+                     'llm_available': llm_available}
+            if client is not None:
+                ready.update(llm_request_budget_seconds=client.request_budget_seconds,
+                             llm_unavailable_reason=unavailable_reason, llm_attempts=skipped_attempts)
+            if review is not None:
+                if json.loads(review_path(store, baseline).read_text()) != review:
+                    raise ValueError('Published review changed while resuming the release')
+                ready.update(llm_review=check_review(staged, review), llm_attempts=review.get('attempts', []))
+            reply(**ready)
             for line in sys.stdin:
                 operation = line.strip()
-                if operation == 'test' and not activated and not external_checks:
+                if operation.startswith('{') and llm_available and not activated:
+                    request = json.loads(operation)
+                    if request.get('operation') != 'llm_repair' or not isinstance(request.get('test_output'), str):
+                        raise ValueError('Invalid structured release operation')
+                    llm_available = False
+                    patch = _repair_npm(staged, npm_changes[0], client, request['test_output'])
+                    reply(patch=patch, llm_attempts=client.attempts, llm_unavailable_reason=client.unavailable_reason)
+                elif operation == 'test' and not activated and not external_checks:
+                    require_deployable(staged)
                     tests = _check(config['test'], staged, 'test', timeout=300)
                     preflight = False
                     reply(ok=tests)
@@ -95,6 +138,7 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                     preflight = _check(config['health'], staged, 'preflight')
                     reply(ok=preflight)
                 elif operation == 'activate' and (preflight or external_checks) and not activated:
+                    require_deployable(staged)
                     activated = True
                     if not external_checks:
                         _link(pointer, staged)
@@ -103,6 +147,7 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                     healthy = _check(config['health'], pointer, 'active')
                     reply(ok=healthy)
                 elif operation == 'commit' and activated and (healthy or external_checks):
+                    require_deployable(staged)
                     if external_checks:
                         _link(pointer, staged)
                     activated = False
@@ -115,7 +160,27 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                     reply(ok=True)
                     return
                 else:
-                    raise ValueError(f'Invalid release session operation: {operation}')
+                    raise ValueError('Invalid release session operation')
         finally:
             if activated and not external_checks:
                 _link(pointer, prior)
+
+
+def _repair_npm(staged, change, client, test_output):
+    root = staged / 'npm'
+    try:
+        require_deployable(staged)
+        sources = app_sources(root)
+        if not sources:
+            return None
+        proposal = client.propose_patch(package=change['package'], from_version=change['from'],
+                                        to_version=change['to'], test_output=test_output,
+                                        release_notes=lambda: npm_release_notes(change), source_files=sources)
+        if proposal is None:
+            return None
+        write_report(staged / REVIEW_ONLY, {'llm_patch': True})
+        apply_patch(root, proposal['files'], sources)
+        return {'package': change['package'], 'from': change['from'], 'to': change['to'],
+                'model': proposal['model'], 'files': {file['path']: file['contents'] for file in proposal['files']}}
+    except (OSError, ValueError):
+        return None

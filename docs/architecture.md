@@ -123,3 +123,10 @@ and bounded output in the decision log. The Python session still holds the
 release-store lock. For a live deployment it commits the pointer only after
 Java verifies health through the proxy. For deployment, Compose, and the local
 promotion and rollback proof, see the [deployment kit](../deploy/README.md).
+
+The live updater can stage a verified major version after same-major options are
+exhausted. If app tests fail, Java can authorize one LLM repair through the Python
+session and rerun the isolated test hook. A passing retest and clean inventory
+allow a source PR while the baseline stays active. The release store marks the
+candidate as review-only before applying any generated file.
+[LLM repair flow](llm-repair.md)

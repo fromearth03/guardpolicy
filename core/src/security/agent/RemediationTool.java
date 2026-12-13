@@ -2,8 +2,12 @@ package security.agent;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.List;
 import java.util.Set;
+import security.model.Decision;
 import security.model.Dependency;
+import security.model.LlmPatch;
 import security.model.ScanEvent;
 
 /** Sandbox operations. Implementations shared by workers must support independent projects concurrently. */
@@ -20,6 +24,17 @@ public interface RemediationTool {
     ReleaseTransaction stage(ScanEvent baseline, Set<Dependency> approvedPackages)
         throws IOException, InterruptedException;
 
+    /**
+     * Opens the existing candidate for an LLM patch review, if one was published for this baseline.
+     * @param baseline current baseline observation
+     * @return pending review transaction, which the caller must close
+     * @throws IOException if the review transaction could not be opened
+     * @throws InterruptedException on cancellation
+     */
+    default Optional<ReleaseTransaction> resumeReview(ScanEvent baseline) throws IOException, InterruptedException {
+        return Optional.empty();
+    }
+
     /** A release session confined to the project worker that opened it. */
     interface ReleaseTransaction extends AutoCloseable {
         /**
@@ -34,6 +49,50 @@ public interface RemediationTool {
          * Postcondition: the transaction is unchanged.
          */
         Path inventoryPath();
+
+        /**
+         * Reports whether the candidate includes a cross-major update.
+         * @return true if the staged plan includes a newer major version
+         * Postcondition: the transaction is unchanged.
+         */
+        default boolean majorUpgrade() { return false; }
+
+        /**
+         * Reports whether the transaction can request source repair for the isolated test hook.
+         * @return true if this transaction can request a proposal
+         * Postcondition: the transaction is unchanged.
+         */
+        default boolean llmAvailable() { return false; }
+
+        /**
+         * Describes a cooldown that prevented or followed a repair request.
+         * @return recorded reason, or null when none was reported
+         */
+        default String llmUnavailableReason() { return null; }
+
+        /**
+         * Returns the recorded outcomes for the candidate's model requests.
+         * @return immutable attempt evidence, possibly empty
+         */
+        default List<Decision.LlmAttempt> llmAttempts() { return List.of(); }
+
+        /**
+         * Returns the review status checked directly against GitHub.
+         * @return the candidate's PR review status, or null for a newly staged candidate
+         */
+        default Decision.SourceFix llmReview() { return null; }
+
+        /**
+         * Requests and stages one source repair without executing candidate code.
+         * @param testOutput captured output from the failed isolated test
+         * @return applied proposal, or empty when no proposal was applied
+         * @throws IOException if the repair operation fails
+         * @throws InterruptedException on cancellation
+         * Postcondition: the baseline remains active and any repaired candidate is review-only.
+         */
+        default Optional<LlmPatch> llmRepair(String testOutput) throws IOException, InterruptedException {
+            return Optional.empty();
+        }
 
         /**
          * Runs operator-owned tests on the staged candidate.

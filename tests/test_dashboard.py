@@ -1,12 +1,15 @@
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+from queue import Queue
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 
-from agent.dashboard import agent_events, health_endpoint, live_status, source_review
+from agent.dashboard import agent_events, health_endpoint, live_status, serve, source_review
 
 
 class DashboardHealthTest(unittest.TestCase):
@@ -100,3 +103,76 @@ class DashboardEvidenceTest(unittest.TestCase):
             self.assertEqual(valid['suspicious_lines'][0]['text'], '    return 0;')
             for function in invalid:
                 self.assertNotIn('text', function['suspicious_lines'][1])
+
+
+class DashboardRoutesTest(unittest.TestCase):
+    routes = {
+        '/docs': 'text/html',
+        '/explain.js': 'text/javascript',
+        '/assets/sgra-icon-64.png': 'image/png',
+        '/assets/sgra-icon-180.png': 'image/png',
+        '/assets/favicon.ico': 'image/x-icon',
+        '/assets/docs/overview.jpg': 'image/jpeg',
+        '/assets/docs/overview.json': 'application/json',
+        '/assets/docs/findings.jpg': 'image/jpeg',
+        '/assets/docs/findings.json': 'application/json',
+        '/assets/docs/maintenance.jpg': 'image/jpeg',
+        '/assets/docs/maintenance.json': 'application/json',
+        '/assets/docs/agent.jpg': 'image/jpeg',
+        '/assets/docs/agent.json': 'application/json',
+        '/assets/docs/source-review.jpg': 'image/jpeg',
+        '/assets/docs/source-review.json': 'application/json',
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        directory = TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        ready = Queue()
+
+        class TestServer(ThreadingHTTPServer):
+            def serve_forever(self):
+                ready.put(self)
+                super().serve_forever(poll_interval=0.01)
+
+        with patch('agent.dashboard.ThreadingHTTPServer', TestServer):
+            worker = Thread(target=serve, args=(Path(directory.name) / 'scan.json', 0), daemon=True)
+            worker.start()
+            cls.server = ready.get(timeout=5)
+        cls.addClassCleanup(worker.join, 5)
+        cls.addClassCleanup(cls.server.shutdown)
+
+    def fetch(self, path, host=None):
+        connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        try:
+            connection.request('GET', path, headers={'Host': host} if host else {})
+            with connection.getresponse() as response:
+                return response.status, response.headers, response.read()
+        finally:
+            connection.close()
+
+    def test_docs_and_assets_use_expected_content_types(self):
+        for route, content_type in self.routes.items():
+            with self.subTest(route=route):
+                status, headers, body = self.fetch(route)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get_content_type(), content_type)
+                self.assertTrue(body)
+
+    def test_traversal_and_unknown_paths_return_404(self):
+        for route in ('/assets/../agent/dashboard.py', '/assets/%2e%2e/README.md',
+                      '/assets/nope.png', '/docs/../README.md', '/assets/sgra-icon-512.png'):
+            with self.subTest(route=route):
+                self.assertEqual(self.fetch(route)[0], 404)
+
+    def test_foreign_host_is_rejected_on_dashboard_docs_and_assets(self):
+        for route in ('/', *self.routes):
+            with self.subTest(route=route):
+                self.assertEqual(self.fetch(route, 'example.invalid')[0], 403)
+
+    def test_docs_and_assets_have_content_security_policy(self):
+        for route in self.routes:
+            with self.subTest(route=route):
+                status, headers, _ = self.fetch(route)
+                self.assertEqual(status, 200)
+                self.assertIn("default-src 'self'", headers.get('Content-Security-Policy', ''))

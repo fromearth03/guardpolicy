@@ -3,13 +3,60 @@ from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
+from hashlib import file_digest, sha256
 import json
 import os
+import stat
 import subprocess
 import sys
 import uuid
 
 from .controller import check_candidate, scan, write_report
+
+REVIEW_ONLY = '.llm-review-only'
+REVIEW_APPROVED = '.llm-review-approved'
+
+
+def review_path(store, baseline):
+    """Locate the published review for an active baseline."""
+    return store / 'llm-repair' / 'reviews' / (baseline + '.json')
+
+
+def review_fingerprint(candidate):
+    """Bind approval to the staged application, installed dependencies and scan inventory."""
+    digest = sha256()
+    for name in ('npm', 'scan'):
+        root = candidate / name
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError('Invalid staged review directory')
+        for path in sorted(root.rglob('*')):
+            mode = path.lstat().st_mode
+            data = ''
+            if stat.S_ISLNK(mode):
+                data = os.readlink(path)
+            elif stat.S_ISREG(mode):
+                with path.open('rb') as stream:
+                    data = file_digest(stream, 'sha256').hexdigest()
+            elif not stat.S_ISDIR(mode):
+                raise ValueError('Invalid file in staged review')
+            digest.update(json.dumps([path.relative_to(candidate).as_posix(), mode, data]).encode() + b'\n')
+    return digest.hexdigest()
+
+
+def require_deployable(candidate):
+    """Require a matching GitHub review receipt for an LLM candidate."""
+    if not os.path.lexists(candidate / REVIEW_ONLY):
+        return
+    approval_path = candidate / REVIEW_APPROVED
+    try:
+        if not approval_path.is_symlink():
+            approval = json.loads(approval_path.read_text())
+            if (approval['candidate'] == candidate.name
+                    and approval['fingerprint'] == review_fingerprint(candidate)):
+                return
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise ValueError('LLM patch requires human review of the staged files before deployment.')
 
 
 def _link(pointer, target):
@@ -60,6 +107,8 @@ def promote(store: Path, name: str, checks: Path, *, inventory_subdir=None, upda
     """Scan and check a staged release, then atomically update the active pointer."""
     config = json.loads(checks.read_text())
     with locked_release(store, name, expected_active) as (active, prior, candidate):
+        require_deployable(candidate)
+
         def inventory_path(release):
             if inventory_subdir is None:
                 return release
