@@ -52,7 +52,8 @@ class DecisionLogTest {
         assertTrue(names.contains("agent-events-old" + (DecisionLog.MAX_FILES + 4) + ".json"));
         assertTrue(names.contains("agent-events-run.json") && names.contains("agent-events-run.1.json"));
         assertTrue(names.contains("unrelated.json"));
-        assertTrue(names.size() <= DecisionLog.MAX_FILES + 2, names::toString);
+        // The current log, the kept source review and the unrelated file come on top of the window.
+        assertEquals(DecisionLog.MAX_FILES + 3, names.size());
     }
 
     private static void append(DecisionLog log, int first, int count) throws Exception {
