@@ -105,8 +105,8 @@ services:
     image: gp-dashboard:local
     container_name: gp-dashboard
     restart: unless-stopped
-    mem_limit: 24m
-    memswap_limit: 24m
+    mem_limit: 64m
+    memswap_limit: 64m
     pids_limit: 32
     network_mode: 'service:proxy'
     labels:

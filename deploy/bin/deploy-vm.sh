@@ -33,6 +33,7 @@ fi
 
 for ((attempt = 0; attempt < 90; attempt++)); do
     if curl -fsS --max-time 3 http://127.0.0.1:18080/health >/dev/null &&
+       curl -fsS --max-time 3 http://127.0.0.1:8765/api/health >/dev/null &&
        "${compose[@]}" exec -T agent python3 -c '
 from urllib.error import HTTPError
 from urllib.request import urlopen
@@ -50,12 +51,12 @@ except OSError:
     raise SystemExit(1)
 raise SystemExit(1)
 '; then
-        echo 'Shop health and agent webhook verified.'
+        echo 'Shop health, dashboard and agent webhook verified.'
         exit 0
     fi
     sleep 2
 done
 
 "${compose[@]}" --profile tunnel ps
-echo 'Shop health or agent webhook did not become ready.' >&2
+echo 'Shop health, dashboard or agent webhook did not become ready.' >&2
 exit 1

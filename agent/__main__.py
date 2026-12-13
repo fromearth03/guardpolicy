@@ -9,9 +9,7 @@ import sys
 import subprocess
 import time
 
-from .controller import scan, check_candidate, write_report
 from .config import effective_settings, read_settings, secret_directory, secret_record, state_directory
-from .inventory import collect
 
 
 def cli():
@@ -24,6 +22,8 @@ def cli():
         command.add_argument('project', type=Path)
         command.add_argument('--output', type=Path, default=Path('data/latest.json'))
         command.add_argument('--exposed', action='store_true')
+        command.add_argument('--resolve-maven', action='store_true',
+                             help='List all Maven libraries in a locked Docker container (uses the network)')
         command.add_argument('--source-report', type=Path, help='Attach a local source-review result')
         if name == 'scan':
             command.add_argument('--gate', action='store_true', help='Fail on findings or incomplete inventory')
@@ -89,7 +89,18 @@ def cli():
     settings = commands.add_parser('scan-interval', help=argparse.SUPPRESS)
     settings.add_argument('--state', type=Path, default=state_directory())
     args = parser.parse_args()
+    if getattr(args, 'resolve_maven', False):
+        os.environ['GP_RESOLVE_MAVEN'] = '1'
     try:
+        if args.command == 'dashboard':
+            # The dashboard container has little memory, so the scanner is not loaded here.
+            from .dashboard import serve
+            serve(args.report, args.port, args.release_report,
+                  release_store=args.release_store, health_url=args.health_url, alert_report=args.alert_report,
+                  admin_upstream=args.admin_upstream)
+            return 0
+        from .controller import check_candidate, scan, write_report
+        from .inventory import collect
         if args.command == 'review-scan':
             from .review import run_linevul
             return run_linevul(args.project, args.out, args.spans, args.top_k)
@@ -165,11 +176,6 @@ def cli():
                     webhook_upstream_port=args.webhook_upstream_port)
         elif args.command == 'scan-interval':
             print(effective_settings(args.state)['scan_interval_seconds'])
-        elif args.command == 'dashboard':
-            from .dashboard import serve
-            serve(args.report, args.port, args.release_report,
-                  release_store=args.release_store, health_url=args.health_url, alert_report=args.alert_report,
-                  admin_upstream=args.admin_upstream)
         else:
             if args.command == 'watch':
                 state = state_directory()

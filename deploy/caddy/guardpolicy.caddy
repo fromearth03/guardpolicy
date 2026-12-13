@@ -1,7 +1,7 @@
 # Site block appended to /etc/caddy/Caddyfile on the VM (shared Caddy; other sites untouched).
-# DNS: A guardpolicy.stellar-trace.tech -> VM IP (DNS only). Set GP_HOOK_SYNC=0 in .env once this is live.
+# DNS: A sgra.stellar-trace.tech -> VM IP (DNS only). Set GP_HOOK_SYNC=0 in .env once this is live.
 # The dashboard is read-only, so it is public. The webhook only accepts HMAC-signed GitHub deliveries.
-guardpolicy.stellar-trace.tech {
+sgra.stellar-trace.tech {
 	encode gzip
 	handle /webhook/github {
 		reverse_proxy 127.0.0.1:18766

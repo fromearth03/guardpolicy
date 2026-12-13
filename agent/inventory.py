@@ -11,6 +11,8 @@ import re
 import tomllib
 import xml.etree.ElementTree as ET
 
+from . import maven
+
 MAX_FILE = 20 * 1024 * 1024
 IGNORED = {'.git', '.venv', 'venv', 'node_modules', 'vendor', 'target', 'build', '.guardpolicy'}
 
@@ -304,6 +306,25 @@ def _covered(relative, covers, dependencies, warnings):
     return False
 
 
+def _resolve_maven(root, poms, dependencies, warnings, gaps):
+    """Replace the direct Maven dependencies with the full list that Maven resolves."""
+    try:
+        resolved = maven.resolve(root, poms)
+    except (maven.MavenError, ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
+        detail = error if isinstance(error, maven.MavenError) else 'a pom.xml file or the Maven list is not valid'
+        warnings.append(f'{poms[0]}: {detail}')
+        return
+    direct = {(dep.name, dep.version) for dep in dependencies if dep.manifest in poms}
+    dependencies.difference_update([dep for dep in dependencies if dep.manifest in poms])
+    for pom, libraries in resolved.items():
+        for name, version in libraries:
+            if _exact(version):
+                dependencies.add(Dependency('Maven', name, version, pom, (name, version) in direct or None))
+            else:
+                warnings.append(f'{pom}: unresolved version for {name}')
+    gaps[:] = [gap for gap in gaps if gap[0] not in poms]
+
+
 def collect(root: Path) -> Inventory:
     root = root.resolve(strict=True)
     if not root.is_dir():
@@ -339,6 +360,9 @@ def collect(root: Path) -> Inventory:
                 ADAPTERS[name](path, emit, warn)
             except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
                 warnings.append(f'{relative}: inventory error: {error}')
+    poms = [name for name in manifests if Path(name).name == 'pom.xml']
+    if poms and maven.enabled():
+        _resolve_maven(root, poms, dependencies, warnings, gaps)
     warnings += [text for relative, text, covers in gaps if not _covered(relative, covers, dependencies, warnings)]
     if not manifests:
         warnings.append('No supported lockfile, pinned manifest or CycloneDX inventory was found')

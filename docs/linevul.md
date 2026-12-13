@@ -89,6 +89,8 @@ The maximum probability is `source_score`. Rule 11 records `alert` for
 the review lead at 0.5 or higher. `source_corroborated` counts analyzer
 findings inside functions that individually score at least 0.5. Rule 12
 records `urgent_review` when at least one finding meets that condition.
+`source_checker_findings` counts all analyzer findings, including those outside every
+function. Rule 19 records `manual_review` when there is one and the highest score is below 0.5.
 The report continues to emit top-level ranked-line findings for probabilities
 strictly above 0.5, following the existing LineVul convention. The agent
 records a `SOURCE_REVIEW` decision with the run ID, commit, scores, ranked
@@ -97,7 +99,8 @@ Successful imports are deduplicated by repository and workflow run ID using
 the retained decision logs. The dashboard shows the latest successful import,
 including its recorded time, reviewed files, highlighted lines, and
 individual analyzer findings. Each function shows a **Corroborated** badge
-when an analyzer finding falls within its span, or **Model only** otherwise.
+when the model and an analyzer agree, **Checker only** when only an analyzer reports it,
+or **Model only** otherwise.
 
 See the [deployment steps](../deploy/README.md#demonstrate-automatic-cc-review)
 and [measured C baseline](../deploy/demo-app/native-demo/README.md).

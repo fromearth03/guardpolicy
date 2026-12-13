@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 from queue import Queue
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
@@ -188,3 +190,15 @@ class DashboardRoutesTest(unittest.TestCase):
                 status, headers, _ = self.fetch(route)
                 self.assertEqual(status, 200)
                 self.assertIn("default-src 'self'", headers.get('Content-Security-Policy', ''))
+
+
+class DashboardStartTest(unittest.TestCase):
+    def test_dashboard_starts_without_loading_the_scanner(self):
+        # The live dashboard container has little memory.
+        script = ("import sys; from unittest.mock import patch; import agent.dashboard; "
+                  "from agent.__main__ import cli; sys.argv = ['agent', 'dashboard']\n"
+                  "with patch('agent.dashboard.serve') as serve: code = cli()\n"
+                  "print(code, serve.call_count, {'agent.feeds', 'agent.controller'} & set(sys.modules))")
+        result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, check=True,
+                                cwd=Path(__file__).resolve().parents[1])
+        self.assertEqual('0 1 set()', result.stdout.strip())

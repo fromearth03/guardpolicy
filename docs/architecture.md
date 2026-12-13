@@ -5,7 +5,7 @@ flowchart LR
   Clock[Scheduled timer] --> Q[Project queue]
   Hook[Signed Dependabot webhook] --> Q
   Q --> Worker[Java project worker]
-  Worker --> Scan[Python inventory and OSV / EPSS lookup]
+  Worker --> Scan[Python inventory and OSV, EPSS, KEV and Exploit-DB lookup]
   Scan --> Worker
   Worker --> DSL[Java ANTLR policy and command dispatch]
   DSL --> Verify[Java candidate verification]
@@ -69,7 +69,10 @@ callers can also queue a completed scan event. A worker serializes scans and
 release operations for its own project. Separate projects can progress concurrently.
 
 The Python scanner reads manifests without running project code. It matches
-resolved versions against OSV and optionally enriches findings with EPSS. Java
+resolved versions against OSV and enriches findings with EPSS, CISA KEV and Exploit-DB.
+The two exploit lists are cached for 24 hours. If a list cannot be downloaded, the last copy
+is used and the report says so. Without any copy the answer is unknown. With
+`--resolve-maven`, Maven runs in a locked container that receives only `pom.xml` files. Java
 groups exact versions under a unique ecosystem and package key. The registry
 locks advisory writes and snapshots, project state synchronizes updates, and the
 decision log serializes atomic JSON replacements. A newly promoted release
@@ -92,10 +95,11 @@ deployment actions that lack the required evidence or conflict with a block.
 
 `ApplyUpdate` passes Java's staging decisions to the Python sandbox updater.
 Python selects available same-major fixes, installs them in a staged release and
-checks the resolved versions. Java runs the candidate tests and preflight
+checks the resolved versions. A package that cannot be updated gets a recorded reason and
+does not stop the others. Java runs the candidate tests and preflight
 health check through the release tool, then scans the candidate through the same
-advisory source. It compares coverage and evaluates deployment policy with that
-evidence. `Promote` switches the pointer tentatively and commits only after a
+advisory source. The candidate must keep the coverage, remove at least one advisory and
+add none. Java evaluates deployment policy with that evidence. `Promote` switches the pointer tentatively and commits only after a
 successful activation health check. `Rollback` restores the prior release after
 a failed check. The Python session holds the existing store lock across that
 sequence and also restores an outstanding activation if the controller closes
@@ -104,7 +108,14 @@ the session.
 Check commands come from the operator's sandbox configuration. Alerts, manual
 review and isolation requests are recorded in the decision log. The legacy
 Python report and dashboard commands still read and write their existing report
-formats. The Java agent writes a separate log for each run.
+formats. The Java agent writes a separate log for each run and starts a new file after 500
+decisions. It keeps the newest 100 files and every file with a source review.
+
+## Worker failure
+
+A scan error is recorded and the worker continues with the next request. An unexpected error
+that ends a worker marks the project as failed, writes a final decision, and stops the agent
+with exit status 70. The container restart policy then starts it again.
 
 ## Verification
 
@@ -125,8 +136,8 @@ Java verifies health through the proxy. For deployment, Compose, and the local
 promotion and rollback proof, see the [deployment kit](../deploy/README.md).
 
 The live updater can stage a verified major version after same-major options are
-exhausted. If app tests fail, Java can authorize one LLM repair through the Python
-session and rerun the isolated test hook. A passing retest and clean inventory
+exhausted. If app tests fail, Java can authorize up to three LLM repair tries through the
+Python session and rerun the isolated test hook. A passing retest and a verified rescan
 allow a source PR while the baseline stays active. The release store marks the
 candidate as review-only before applying any generated file.
 [LLM repair flow](llm-repair.md)

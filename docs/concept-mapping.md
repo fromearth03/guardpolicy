@@ -1,8 +1,8 @@
 # Concept mapping (SE-314 Software Construction)
 
 This file maps each course concept to the code that implements it. Paths are relative
-to the repository root. Line numbers refer to the branch `feature/docs-concept-map`
-and were taken with `grep -n`. They move when the files change, so use the class and
+to the repository root. Line numbers refer to the commit
+that last changed this file. They move when the files change, so use the class and
 method names to search. The Java core is in `core/src/security`, the tests are in
 `core/test/security`, and the grammar is in `core/grammar/GuardPolicy.g4`.
 
@@ -44,10 +44,10 @@ How: each method comment has a main description, `@param`, `@return` and `@throw
 and a declarative `Precondition:` or `Postcondition:` sentence. Examples:
 
 - `DependencyGraph.pathTo` (`core/src/security/model/DependencyGraph.java:56`)
-- `ProjectSecurityState.record` (`.../model/ProjectSecurityState.java:55`)
+- `ProjectSecurityState.record` (`.../model/ProjectSecurityState.java:59`)
 - `ReleaseHistory.activate` (`.../model/ReleaseHistory.java:57`)
-- `Engine.Policy.evaluate` (`core/src/security/Engine.java:198`)
-- `CommandContext.stage` (`.../agent/CommandContext.java:103`)
+- `Engine.Policy.evaluate` (`core/src/security/Engine.java:207`)
+- `CommandContext.stage` (`.../agent/CommandContext.java:207`)
 
 Check: run this from `core/`. It reports zero warnings for the files in this repository
 (ANTLR output under `build/generated` is excluded).
@@ -70,8 +70,8 @@ the call, and `@throws` lists the exceptions that signal a violated precondition
 
 Where: the records `Dependency`, `Advisory`, `Finding`, `WebhookAlert`, `ScanEvent`,
 `Decision` and `Decision.FindingPath` in `core/src/security/model`, `ScanRequest` in
-`core/src/security/agent/ScanRequest.java:14`, and `Engine.Event` (`Engine.java:33`),
-`Engine.Result` (`Engine.java:137`) and `Engine.ParseResult` (`Engine.java:251`).
+`core/src/security/agent/ScanRequest.java:14`, and `Engine.Event` (`Engine.java:55`),
+`Engine.Result` (`Engine.java:146`) and `Engine.ParseResult` (`Engine.java:267`).
 
 How:
 
@@ -110,8 +110,10 @@ How, by partition and boundary:
 | Policy evaluation | safe versus suppressed deployment, rollback with and without a candidate | `EngineRecoveryTest.java:59` |
 | Deployment thresholds | the adjacent doubles below and above CVSS 7, CVSS 9 and EPSS 0.7, plus each exact threshold | `DeploymentPolicyBoundaryTest` |
 | LLM repair | repair predicates, denied deployment, source path partitions, UTF-8 size and file count limits, retest outcomes and persistent review restriction | [LLM repair partitions](test-first/llm-repair.txt) |
-| Release flow | healthy commit, failed health check, lost coverage, remaining findings, incomplete scan, webhook that matches or does not match | `ReleaseFlowTest.java:30, 42, 54, 67, 87, 112` |
-| Agent | concurrent producers, stale telemetry, scan failure, signed webhook, wrong repository, duplicate delivery | `AgentSupervisorTest.java:27, 72, 96, 109` |
+| Release flow | healthy commit, failed health check, lost coverage, unchanged findings, partial fix, new advisory, no possible update, incomplete scan, webhook that matches or does not match | `ReleaseFlowTest.java:33, 45, 57, 70, 133, 158` |
+| Crash handling | a worker that fails ends the agent with exit code 70 and leaves a record | `WorkerCrashTest` |
+| Decision log | file limit, continued files, old files deleted, source reviews kept | `DecisionLogTest` |
+| Agent | concurrent producers, stale telemetry, scan failure, signed webhook, wrong repository, duplicate delivery | `AgentSupervisorTest.java:32, 77, 101, 114` |
 | Concurrent webhook dispatch | 16 simultaneous deliveries per round over 10 rounds, repeated delivery IDs and payloads, altered metadata, distinct alert numbers | `AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce` |
 | Python bridge | incomplete scan evidence, lock contention, abandoned activation | `PythonToolsTest.java:23, 30, 46` |
 
@@ -189,8 +191,8 @@ Nodes without package data (roots and metadata nodes) are not added to the path.
 ### 5.2 AST evaluation
 
 Where: `Expr.test` and its implementations `Compare`, `And`, `Or`, `Not`
-(`core/src/security/Engine.java:72` to `106`), called by `Policy.evaluate`
-(`Engine.java:198`).
+(`core/src/security/Engine.java:81` to `106`), called by `Policy.evaluate`
+(`Engine.java:207`).
 
 How: the condition of each rule is an expression tree. `And`, `Or` and `Not` call `test`
 on their children. `Compare` calls nothing.
@@ -210,14 +212,14 @@ forever, so every call chain ends at a `Compare`. So `test` terminates. The tree
 because it was built from a finite token list.
 
 Stack depth: the depth of the call chain equals the height of the tree. The parser accepts
-at most `MAX_RULE_TOKENS = 512` tokens per rule (`Engine.java:269`) and each inner node
+at most `MAX_RULE_TOKENS = 512` tokens per rule (`Engine.java:285`) and each inner node
 needs its own operator token, so the height is at most 512. Nesting by `NOT` and
-parentheses is limited to `MAX_PARSER_NESTING = 48` (`Engine.java:270`,
-`validateComplexity` at `Engine.java:342`). That limit is what fixed the stack overflow in
+parentheses is limited to `MAX_PARSER_NESTING = 48` (`Engine.java:286`,
+`validateComplexity` at `Engine.java:358`). That limit is what fixed the stack overflow in
 the bug log. Short-circuit `&&` and `||` in `And.test` and `Or.test` only skip calls, so
 they cannot lengthen a chain.
 
-The same argument applies to the visitor `Builder` (`Engine.java:368`). Each `visit` call
+The same argument applies to the visitor `Builder` (`Engine.java:384`). Each `visit` call
 descends into a child of the ANTLR parse tree. `visitOrExpr` and `visitAndExpr` iterate
 over their children in a loop, and `visitUnaryExpr` recurses only for `NOT` and for a
 parenthesized expression. The parse tree is finite and each call moves to a smaller
@@ -254,17 +256,17 @@ The AF and RI are in the class comment, and `checkRep()` is a private method.
 | `DependencyInventory` | package key to the set of resolved versions, plus the inputs examined | no blank ecosystem, name, version or manifest; no empty version set | `DependencyInventory.java:37` |
 | `DependencyGraph` | paths from the roots along directed dependency edges | no blank node IDs; every root has an adjacency entry | `DependencyGraph.java:40` |
 | `AdvisoryRegistry` | latest advisory evidence for each ID | each key equals the advisory's ID; no null entries | `AdvisoryRegistry.java:20` |
-| `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:42` |
+| `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:46` |
 | `ReleaseHistory` | releases in staging order with an active release and a rollback target | names unique and nonblank; active is in the list; the rollback target is before the active release | `ReleaseHistory.java:30` |
 | `LlmPatch` | source replacements, model, upgrade and test evidence | nonblank identifiers, one to five allowed source paths, and up to 64 KiB of UTF-8 content | `LlmPatch.checkRep` |
 | `CommandContext` | evidence and actions for one decision, plus the release transaction during staging | approved dependencies are affected, evidence is nonnull, and promotion has a complete clean scan | `CommandContext.java` |
 | `ProjectAgentWorker` | current project health and a queue of pending decisions | absolute normalized project and at most 256 entries, each with one input for that project | `ProjectAgentWorker.java` |
 | `DecisionLog` | all decisions published in the run, in order | normalized absolute file path with a parent and no null decision entries | `DecisionLog.java` |
 
-`Engine.Policy` (`Engine.java:177`) also has its own AF, RI and
-`checkRep()` (`Engine.java:180`): rule names are unique and nonblank, conditions are
+`Engine.Policy` (`Engine.java:186`) also has its own AF, RI and
+`checkRep()` (`Engine.java:189`): rule names are unique and nonblank, conditions are
 nonnull and action lists are nonempty. `Engine.Event` has a validity check
-(`Engine.java:47`) as its RI.
+(`Engine.java:56`) as its RI.
 
 How `checkRep()` is used:
 
@@ -273,7 +275,7 @@ How `checkRep()` is used:
   raises `AssertionError`.
 - Mutating methods use `try { ... } finally { assert checkRep(); }` so the invariant is
   checked on every exit path, including exceptions (`ReleaseHistory.java:42` to `91`,
-  `ProjectSecurityState.java:55`).
+  `ProjectSecurityState.java:59`).
 - Constructors of the immutable graph also throw `IllegalArgumentException` if
   `checkRep()` fails (`DependencyGraph.java:36`), so a bad graph cannot be built even
   without `-ea`.
@@ -318,9 +320,9 @@ Where:
 - Generation: `scripts/build-core.sh` runs ANTLR with `-visitor -no-listener` into
   `core/build/generated`.
 - AST builder: `Engine.Builder` extends `GuardPolicyBaseVisitor<Expr>`
-  (`Engine.java:368`). Methods: `visitExpression`, `visitOrExpr`, `visitAndExpr`,
+  (`Engine.java:384`). Methods: `visitExpression`, `visitOrExpr`, `visitAndExpr`,
   `visitUnaryExpr`, `visitComparison`.
-- Recovery: `Engine.parseRecovering` (`Engine.java:279`).
+- Recovery: `Engine.parseRecovering` (`Engine.java:295`).
 
 How the grammar encodes precedence: `NOT` binds tighter than `AND`, which binds tighter
 than `OR`, because `orExpr` contains `andExpr` and `andExpr` contains `unaryExpr`.
@@ -333,7 +335,7 @@ does the same with `And`, and `visitUnaryExpr` returns `Not`, the inner expressi
 `Compare`. `visitComparison` also does the semantic checks that the grammar cannot do:
 the field must be in `SCHEMA`, the literal type must match the field type, text and
 boolean fields allow only `==` and `!=`, and score literals must be in range.
-`buildRule` (`Engine.java:327`) checks that each action name is in `Engine.Action`.
+`buildRule` (`Engine.java:343`) checks that each action name is in `Engine.Action`.
 
 How recovery works. `parseRecovering` does not hand the whole file to one parser:
 
@@ -349,10 +351,10 @@ How recovery works. `parseRecovering` does not hand the whole file to one parser
    caught and becomes a diagnostic with the line and column of the rule.
 6. Valid rules are kept in source order. The result is `ParseResult(policy, errors)`.
 
-So one broken rule costs only that rule. `Engine.parse` (`Engine.java:238`) is the strict
+So one broken rule costs only that rule. `Engine.parse` (`Engine.java:254`) is the strict
 variant: it throws if there is any diagnostic. The agent uses the recovering variant
-(`AgentMain.java:43`) and refuses sandbox changes while diagnostics exist
-(`CommandContext.stage`, `CommandContext.java:103`).
+(`AgentMain.java:48`) and refuses sandbox changes while diagnostics exist
+(`CommandContext.stage`, `CommandContext.java:105`).
 
 Tests: `EngineRecoveryTest.java:19, 34, 40, 48`. Example policy: `core/deployment.guard`.
 
@@ -364,10 +366,10 @@ Message passing:
 
 | Channel | Sender | Receiver | Message |
 |---|---|---|---|
-| `ArrayBlockingQueue<Work>` of capacity 256 (`ProjectAgentWorker.java:19`) | webhook handler threads, timer thread, in-process callers | the single worker thread of that project | `Work` holding a `ScanRequest` or a `ScanEvent`, and a future |
+| `ArrayBlockingQueue<Work>` of capacity 256 (`ProjectAgentWorker.java:21`) | webhook handler threads, timer thread, in-process callers | the single worker thread of that project | `Work` holding a `ScanRequest` or a `ScanEvent`, and a future |
 | `CompletableFuture<Decision>` inside `Work` | the worker | the caller of `scanNow`, `webhook` or `submit` | the `Decision`. `enqueue` returns `result.copy()` so the caller cannot complete it |
-| Python subprocess pipes (`PythonTools.PythonRelease`, `PythonTools.java:188`) | the worker | the Python release session | one JSON line for each command and each reply |
-| Scan output file (`PythonTools.invoke`, `PythonTools.java:154`) | Python scanner | the worker | one JSON document |
+| Python subprocess pipes (`PythonTools.PythonRelease`, `PythonTools.java:192`) | the worker | the Python release session | one JSON line for each command and each reply |
+| Scan output file (`PythonTools.invoke`, `PythonTools.java:158`) | Python scanner | the worker | one JSON document |
 
 All messages are immutable records, so sending one does not share mutable state. The queue
 is the only way work reaches a project's worker, so work for one project is processed one
@@ -393,7 +395,7 @@ decision count).
 
 ## 11. Thread safety and race-condition arguments
 
-Threads in a running agent: one worker thread for each project (`AgentSupervisor.java:53`,
+Threads in a running agent: one worker thread for each project (`AgentSupervisor.java:55`,
 fixed pool), one scheduler thread, two HTTP handler threads in `WebhookServer`, and the
 caller threads that use the public methods of `AgentSupervisor`.
 
@@ -415,7 +417,7 @@ Per shared class:
   then assign). It is `synchronized`, so no other thread can change `latest` between the
   comparison and the assignment. The timestamp never moves backward. `latest()` and
   `health()` are `synchronized` too, so a reader sees one consistent scan. Test:
-  `ModelTest.java:94` and `AgentSupervisorTest.java:72` (stale telemetry cannot replace
+  `ModelTest.java:94` and `AgentSupervisorTest.java:77` (stale telemetry cannot replace
   health).
 - `ReleaseHistory`. Every method is `synchronized`. In practice a history is created and
   used inside one `CommandContext`, so the lock protects only against future misuse.
@@ -423,7 +425,7 @@ Per shared class:
   are serialized and the count matches the list. The file is written to a temporary file
   and moved over the log with `ATOMIC_MOVE`, so a reader of the file sees the old array
   or the new array, never a partial one. If the write fails, the decision is not added
-  to the list. Test: `AgentSupervisorTest.java:27` checks that no decision is lost with
+  to the list. Test: `AgentSupervisorTest.java:32` checks that no decision is lost with
   concurrent producers.
 - `ProjectAgentWorker`. The queue is thread safe. The `open` flag is read and written
   only under the worker's monitor, which also guards invariant checks. Producers call
@@ -445,7 +447,7 @@ Race conditions and why they cannot happen:
    item is accepted only before `stop`. The consumer loop is `while (hasWork())`, where
    `hasWork` is `open || !queue.isEmpty()`. After `stop` no item can be added, so when
    the queue becomes empty the loop can exit without missing an item. Items left after an
-   error are completed exceptionally in the `finally` block (`ProjectAgentWorker.java:102`
+   error are completed exceptionally in the `finally` block (`ProjectAgentWorker.java:127`
    to `108`), so no caller waits forever.
 2. Duplicate webhook processing. `dispatch` checks the delivery ID, digest and
    repository-scoped alert event under one monitor. It records those keys after the
@@ -492,11 +494,13 @@ How the data is executed:
 1. `CommandContext.evaluate` converts dependency and source evidence into an
    `Engine.Event`. The event includes CVE, package, CVSS, EPSS, exploitation flags,
    release evidence such as `tests_passed`, and the `source_review`,
-   `source_score`, and `source_corroborated` fields. Older dependency telemetry
-   receives defaults of false, zero, and zero for those source fields. The repair
+   `source_score`, `source_corroborated` and `source_checker_findings` fields.
+   `cvss_known` and `epss_known` tell a missing score from a measured zero.
+   `remaining_findings` counts the advisories that a candidate still has. Older telemetry
+   without these fields receives defaults that keep its meaning. The repair
    flags `major_upgrade`, `llm_available`, `llm_patch`, `llm_patch_verified`
    and `llm_patch_approved` default to false.
-2. `Policy.evaluate` (`Engine.java:198`) walks each rule's tree with `Expr.test` and
+2. `Policy.evaluate` (`Engine.java:207`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
    removed unless the dependency is affected, a patch exists and the scan is complete;
@@ -505,7 +509,7 @@ How the data is executed:
    of the exact verified head. `open_fix_pr` requires a deployable ordinary patch
    or a verified LLM patch awaiting approval. `rollback` is removed if no candidate is deployed. Each
    removal adds a reason to `suppressed`.
-4. `CommandContext.execute` (`CommandContext.java:61`) maps each remaining action to an
+4. `CommandContext.execute` (`CommandContext.java:128`) maps each remaining action to an
    `AgentCommand` through `AgentCommand.from` and calls `execute`. The sealed command
    interface lists every possible command, so adding an action without a command fails
    to compile (the `switch` in `from` must be exhaustive).
@@ -535,6 +539,10 @@ How the data is executed:
    scan and health checks pass. Attempt outcomes accompany the decision and
    the review PR. Rule 07 handles verified ordinary deployment.
    [LLM repair flow](llm-repair.md)
+8. Rules 17 through 20 ask for manual review when the evidence has a gap. Rule 17 covers
+   a missing CVSS score, rule 18 a missing EPSS score, and rule 19 a static checker
+   finding without a high model score. Rule 20 covers a verified candidate that still
+   has advisories.
 
 Why it satisfies the concept: the rules are values that the program builds, validates
 (schema, types, ranges, size limits) and interprets. The safety invariants are enforced in
@@ -545,9 +553,8 @@ unverified release. `core/deployment.guard` is the policy used by default.
 
 What exists:
 
-- Branches: `main`, `feature/java-agent-core` (the Java agent, 4 commits ahead of
-  `main`), `feature/linevul-cpu` (the C/C++ review module) and
-  `feature/docs-concept-map` (this documentation).
+- Branches: `main` for releases, `develop` for finished work, and short-lived `feature/`,
+  `bugfix/` and `docs/` branches.
 - Commit messages are short imperative sentences that describe one change
   (for example `Recover malformed policy rules and add Java test tooling`).
 - A GitHub Actions workflow (`.github/workflows/security.yml`) runs
@@ -555,13 +562,10 @@ What exists:
   schedule.
 - The remote is `origin` on GitHub.
 
-What does not exist yet:
+- Changes reach `develop` through pull requests. The `Dependency security` workflow
+  must pass first. A merge into `develop` also deploys the live demo.
 
-- No pull request has been opened for these branches and there are no peer reviews. The
-  history contains no merge commits, and `git shortlog` shows one author for all 14
-  commits.
-- Peer review of the feature branches through pull requests is pending. Until it
-  happens, this item of the rubric is only partly met.
+Use `git shortlog -sn` and the pull request pages for the current authors and reviews.
 
 ## Known gaps against the rubric
 
@@ -573,11 +577,10 @@ verify exactly-once dispatch for concurrent duplicates within the recent alert c
 
 1. Historical test-first order cannot be shown from commits `ff5569e` and `92963c8`,
    which included both code and tests.
-2. Git flow: no pull requests, no reviews, a single author (section 13).
-3. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
-   (`Engine.java:47`) but not by the compiler.
-4. `DecisionLog.append` keeps every decision in memory and rewrites the JSON array
-   atomically. This preserves compatibility with array readers and costs O(n) per append.
-5. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
+2. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
+   (`Engine.java:56`) but not by the compiler.
+3. `DecisionLog.append` rewrites the current JSON array atomically, so readers never see a
+   partial file. A file holds at most 500 decisions. Then the log continues in a new file.
+4. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
    Mermaid tool in this environment. Render them (for example with GitHub or
    `mmdc`) before submission.
