@@ -209,7 +209,7 @@ final class CommandContext {
         try {
             if (updater == null || event.activeRelease() == null || !policy.errors().isEmpty()
                     || !event.complete() || approved.isEmpty()) {
-                suppressed.add("stage_patch: requires opted-in sandbox, valid policy and an approved package update");
+                suppressed.add("stage_patch: not run. Automatic updates need --sandbox, a complete scan, a valid policy and an approved update");
                 return;
             }
             if (event.alert() != null && event.findings().stream().noneMatch(event.alert()::matches)) {
