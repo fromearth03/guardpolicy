@@ -677,3 +677,6 @@ th { background: rgb(17 22 32 / 96%); }
   .admin-tabs { width: 100%; }
   .admin-tab { flex: 1 1 auto; padding-inline: 10px; }
 }
+
+td a + .badge, td .badge + .badge { margin-inline-start: 6px; }
+#source-other { margin-top: 24px; }

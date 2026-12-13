@@ -590,7 +590,7 @@ function renderReleaseChanges(release) {
   if (!release) return;
   for (const [label, records] of [
     [promoted ? 'Cleared in promoted release' : 'Cleared in candidate scan', release.removed_findings],
-    ['Remaining in candidate', release.remaining_findings],
+    [promoted ? 'Still open in promoted release' : 'Remaining in candidate', release.remaining_findings],
   ]) {
     advisories.append(records.length ? listAdvisories(label, records)
       : element('p', label + ' (0)', 'advisory-empty secondary'));
