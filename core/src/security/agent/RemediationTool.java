@@ -84,7 +84,8 @@ public interface RemediationTool {
 
         /**
          * Requests and stages one source repair without executing candidate code.
-         * @param testOutput captured output from the failed isolated test
+         * A repeated call replaces the previous proposal, whose tests failed with the given output.
+         * @param testOutput captured output from the latest failed isolated test
          * @return applied proposal, or empty when no proposal was applied
          * @throws IOException if the repair operation fails
          * @throws InterruptedException on cancellation
@@ -93,6 +94,15 @@ public interface RemediationTool {
         default Optional<LlmPatch> llmRepair(String testOutput) throws IOException, InterruptedException {
             return Optional.empty();
         }
+
+        /**
+         * Reports the final test outcome, so that only a tested proposal can be reused later.
+         * @param testsPassed whether the isolated tests passed with the last applied proposal
+         * @throws IOException if the outcome cannot be recorded
+         * @throws InterruptedException on cancellation
+         * Precondition: llmRepair returned a proposal. Postcondition: no further repair can be requested.
+         */
+        default void llmResult(boolean testsPassed) throws IOException, InterruptedException { }
 
         /**
          * Runs operator-owned tests on the staged candidate.

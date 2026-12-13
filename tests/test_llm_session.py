@@ -1,5 +1,5 @@
 """Exercise proposal staging and its persistent deployment guard with a fake API."""
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -100,6 +100,63 @@ class LlmSessionTest(unittest.TestCase):
                         operation(candidate)
                 docker.assert_not_called()
             self.assertEqual(prior, (store / 'active').resolve())
+
+    @contextmanager
+    def repair_session(self, operations, *responses, files=None):
+        files = files or {'server.cjs': 'original server', 'lib.cjs': 'original lib'}
+        candidate = 'candidate-0123456789ab'
+        with TemporaryDirectory() as directory, fake_gemini(*responses) as gemini:
+            store = Path(directory).resolve()
+            (store / 'versions' / 'baseline').mkdir(parents=True)
+            (store / 'active').symlink_to(store / 'versions' / 'baseline')
+            staged = store / 'versions' / candidate
+            (staged / 'scan').mkdir(parents=True)
+            (staged / 'npm').mkdir()
+            for name, text in files.items():
+                (staged / 'npm' / name).write_text(text)
+            (staged / 'update-plan.json').write_text(json.dumps([
+                {'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}]))
+            key = store / 'key'
+            key.write_text('local-fixture-key')
+            config = {'GP_GEMINI_KEY_FILE': str(key), 'GP_GEMINI_BASE_URL': gemini.url,
+                      'NO_PROXY': '127.0.0.1', 'GP_LLM_MODELS': 'fixture'}
+            replies = StringIO()
+            with patch.dict(os.environ, config, clear=True), redirect_stdout(replies), \
+                    patch('agent.java_tools.npm_release_notes', return_value=''), \
+                    patch('sys.stdin', StringIO(''.join(json.dumps(item) + '\n' for item in operations))):
+                try:
+                    release_session(store, candidate, 'baseline', external_checks=True)
+                    error = None
+                except ValueError as raised:
+                    error = raised
+            yield staged / 'npm', list(map(json.loads, replies.getvalue().splitlines()))[1:], gemini.requests, error
+
+    def test_second_try_starts_from_the_original_source_and_is_remembered_only_after_passing(self):
+        first = patch_response([{'path': 'server.cjs', 'contents': 'bad server'}])
+        second = patch_response([{'path': 'lib.cjs', 'contents': 'good lib'}])
+        operations = [{'operation': 'llm_repair', 'test_output': 'first error'},
+                      {'operation': 'llm_repair', 'test_output': 'second error'},
+                      {'operation': 'llm_result', 'tests_passed': True}]
+        with self.repair_session(operations, (200, first), (200, second)) as (root, replies, requests, error):
+            self.assertIsNone(error)
+            self.assertEqual('original server', (root / 'server.cjs').read_text())
+            self.assertEqual('good lib', (root / 'lib.cjs').read_text())
+            self.assertEqual({'lib.cjs': 'good lib'}, replies[1]['patch']['files'])
+            self.assertIn(b'second error', requests[1][2])
+            self.assertEqual(['tests_failed', 'ok'], [row['outcome'] for row in replies[2]['llm_attempts']])
+            self.assertEqual(1, len(list((root.parents[2] / 'llm-repair' / 'cache').glob('*.json'))))
+
+    def test_session_stops_after_three_tries(self):
+        reply = (200, patch_response([{'path': 'server.cjs', 'contents': 'bad server'}]))
+        repair = {'operation': 'llm_repair', 'test_output': 'same error'}
+        with self.repair_session([repair] * 4, *[reply] * 4) as (root, replies, requests, error):
+            self.assertIsNotNone(error)
+            self.assertEqual(3, len(requests))
+
+    def test_result_without_a_repair_is_rejected(self):
+        with self.repair_session([{'operation': 'llm_result', 'tests_passed': True}]) as (_, _, requests, error):
+            self.assertIsNotNone(error)
+            self.assertEqual([], requests)
 
     def test_notes_use_npm_repository_and_limit_the_version_range(self):
         replies = [

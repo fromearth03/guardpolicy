@@ -21,6 +21,7 @@ import security.model.*;
  * Thread safety argument: confined to the worker processing one observation.
  */
 final class CommandContext {
+    private static final int MAX_REPAIRS = 3;
     private static final Set<String> STATUSES = Set.of(
         "incomplete", "clean", "findings", "stale", "failed", "blocked", "promoted", "rolled_back", "reviewed");
 
@@ -338,7 +339,8 @@ final class CommandContext {
     }
 
     /**
-     * Requests one source repair and runs the isolated test hook again when a proposal was applied.
+     * Requests source repairs and runs the isolated test hook after each applied proposal. Each retry
+     * receives the latest test output. At most MAX_REPAIRS proposals are tried.
      * @throws InterruptedException on cancellation
      * Precondition: policy allowed repair of a staged candidate after its external tests failed.
      * Postcondition: the repair outcome and test evidence are available for policy evaluation.
@@ -348,14 +350,22 @@ final class CommandContext {
             throw new IllegalStateException("Repair requires a failed test in the isolated hook");
         llmAttempted = true;
         record(Action.llm_repair);
+        String upgradeFailure = latestTestOutput;
         try {
-            llmPatch = release.llmRepair(latestTestOutput).orElse(null);
-            if (llmPatch == null) {
-                suppressed.add("llm_repair: no valid proposal was applied");
-                return;
+            for (int attempt = 1; attempt <= MAX_REPAIRS && !testsPassed; attempt++) {
+                var proposal = release.llmRepair(latestTestOutput).orElse(null);
+                if (proposal == null) {
+                    suppressed.add("llm_repair: no valid proposal was applied");
+                    break;
+                }
+                llmPatch = new LlmPatch(proposal.packageName(), proposal.fromVersion(), proposal.toVersion(),
+                    proposal.model(), proposal.files(), false, upgradeFailure);
+                testsPassed = testCandidate();
+                if (!testsPassed) suppressed.add("llm_repair: the tests failed with proposal " + attempt);
             }
-            testsPassed = testCandidate();
+            if (llmPatch != null) release.llmResult(testsPassed);
         } catch (IOException | RuntimeException error) {
+            testsPassed = false;
             suppressed.add("llm_repair: repair or retest failed");
         } finally {
             rememberLlmEvidence();

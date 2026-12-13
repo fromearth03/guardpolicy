@@ -186,10 +186,71 @@ class GeminiRepairTest(unittest.TestCase):
             client = GeminiRepairClient(state)
             original = self.propose(client)
             self.assertEqual(FILES, original['files'])
+            client.settle(True)
             restarted = GeminiRepairClient(state)
             self.assertEqual(original, self.propose(restarted))
             self.assertEqual(client.attempts, restarted.attempts)
             self.assert_models(requests, MODELS[0])
+
+    def test_untested_or_rejected_answers_are_never_reused(self):
+        for outcome in (None, False):
+            with self.subTest(outcome=outcome), self.scenario(OK, OK) as (state, requests), \
+                    patch.dict(os.environ, {'GP_LLM_COOLDOWN_MINUTES': '0'}):
+                client = GeminiRepairClient(state)
+                self.propose(client)
+                if outcome is not None:
+                    client.settle(outcome)
+                    self.assertEqual(['tests_failed'], [attempt['outcome'] for attempt in client.attempts])
+                self.assertIsNotNone(self.propose(GeminiRepairClient(state)))
+                self.assertEqual(2, len(requests))
+
+    def test_answer_saved_before_tests_were_required_is_ignored(self):
+        with self.scenario(OK, OK) as (state, requests):
+            client = GeminiRepairClient(state)
+            self.propose(client)
+            client.settle(True)
+            saved = next((state / 'cache').glob('*.json'))
+            legacy = json.loads(saved.read_text())
+            del legacy['tests_passed']
+            saved.write_text(json.dumps(legacy))
+            self.assertIsNotNone(self.propose(GeminiRepairClient(state)))
+            self.assertEqual(2, len(requests))
+
+    def test_retry_sends_the_failed_answer_and_its_test_error(self):
+        better = [{'path': 'server.cjs', 'contents': FIX + '\n// second'}]
+        with self.scenario(OK, (200, patch_response(better))) as (state, requests):
+            client = GeminiRepairClient(state)
+            first = self.propose(client)
+            failed = [{'files': first['files'], 'test_output': 'ReferenceError: second problem'}]
+            second = self.propose(client, previous=failed)
+            self.assertEqual(better, second['files'])
+            prompt = json.loads(requests[1][2])['contents'][0]['parts'][0]['text']
+            evidence = json.loads(prompt.partition(NOTES_END + '\n')[2])
+            self.assertEqual(failed, evidence['previous_answers'])
+            self.assertEqual({'server.cjs': SOURCE}, evidence['source_files'])
+            self.assertEqual(['tests_failed', 'ok'], [attempt['outcome'] for attempt in client.attempts])
+            client.settle(True)
+            # The tested answer is reused for the original failure, without the failed try.
+            self.assertEqual(second, self.propose(GeminiRepairClient(state)))
+            self.assertEqual(2, len(requests))
+
+    def test_a_reused_answer_that_now_fails_is_deleted(self):
+        with self.scenario(OK, OK) as (state, requests), \
+                patch.dict(os.environ, {'GP_LLM_COOLDOWN_MINUTES': '0'}):
+            client = GeminiRepairClient(state)
+            self.propose(client)
+            client.settle(True)
+            restarted = GeminiRepairClient(state)
+            self.propose(restarted)
+            restarted.settle(False)
+            self.assertEqual([], list((state / 'cache').glob('*.json')))
+
+    def test_rejected_answers_start_the_cooldown(self):
+        with self.scenario(OK) as (state, requests):
+            client = GeminiRepairClient(state)
+            self.propose(client)
+            client.settle(False)
+            self.assertFalse(GeminiRepairClient(state).available)
 
     def test_changed_cache_inputs_make_new_requests(self):
         changes = ({'package': 'other'}, {'from_version': '2.1.2'}, {'to_version': '4.0.11'},
@@ -212,7 +273,9 @@ class GeminiRepairTest(unittest.TestCase):
             '/tmp/gp-run-x12/', '/tmp/gp-run-y34/').replace('\n', ' \t\r\n') + '\n'
         for second in (timing_only, other_noise):
             with self.subTest(second=second), self.scenario(OK, OK) as (state, requests):
-                original = self.propose(GeminiRepairClient(state), test_output=first)
+                client = GeminiRepairClient(state)
+                original = self.propose(client, test_output=first)
+                client.settle(True)
                 self.assertEqual(FILES, original['files'])
                 self.assert_models(requests, MODELS[0])
                 payload = json.loads(requests.pop()[2])
