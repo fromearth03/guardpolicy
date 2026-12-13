@@ -24,6 +24,8 @@ def cli():
         command.add_argument('project', type=Path)
         command.add_argument('--output', type=Path, default=Path('data/latest.json'))
         command.add_argument('--exposed', action='store_true')
+        command.add_argument('--resolve-maven', action='store_true',
+                             help='List all Maven libraries in a locked Docker container (uses the network)')
         command.add_argument('--source-report', type=Path, help='Attach a local source-review result')
         if name == 'scan':
             command.add_argument('--gate', action='store_true', help='Fail on findings or incomplete inventory')
@@ -89,6 +91,8 @@ def cli():
     settings = commands.add_parser('scan-interval', help=argparse.SUPPRESS)
     settings.add_argument('--state', type=Path, default=state_directory())
     args = parser.parse_args()
+    if getattr(args, 'resolve_maven', False):
+        os.environ['GP_RESOLVE_MAVEN'] = '1'
     try:
         if args.command == 'review-scan':
             from .review import run_linevul
