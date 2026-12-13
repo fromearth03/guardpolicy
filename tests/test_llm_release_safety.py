@@ -114,7 +114,7 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                     ],
                     'changes': [{'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}],
                     'cleared': [['npm', 'marked', ADVISORY]], 'scans_complete': True,
-                    'tests_passed': True, 'remaining_findings': 0,
+                    'tests_passed': True, 'remaining_findings': [],
                 }
                 result = source_fix.SourceFix(github).publish(store, BASELINE, CANDIDATE, evidence)
                 self.assertEqual('open', result['status'], result)
@@ -176,7 +176,7 @@ class LlmReleaseSafetyTest(unittest.TestCase):
                     'test_output_after': 'all tests passed after patch',
                     'changes': [{'ecosystem': 'npm', 'package': 'marked', 'from': '2.1.3', 'to': '4.0.10'}],
                     'cleared': [['npm', 'marked', ADVISORY]], 'scans_complete': True,
-                    'tests_passed': True, 'remaining_findings': 0,
+                    'tests_passed': True, 'remaining_findings': [],
                 }
                 env = {'GP_AUTO_MERGE': '1', 'GP_REPO': github.repository,
                        'GUARDPOLICY_RELEASE_STORE': str(store), 'GUARDPOLICY_BASELINE': BASELINE,

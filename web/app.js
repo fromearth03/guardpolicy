@@ -595,6 +595,14 @@ function renderReleaseChanges(release) {
     advisories.append(records.length ? listAdvisories(label, records)
       : element('p', label + ' (0)', 'advisory-empty secondary'));
   }
+  const skipped = release.skipped_updates || evidence?.skipped || [];
+  if (skipped.length) {
+    const details = element('details', undefined, 'advisory-details');
+    const list = element('ul');
+    list.append(...skipped.map(reason => element('li', reason)));
+    details.append(markExplanation(element('summary', `Packages that need a person (${skipped.length})`), 'skipped-updates'), list);
+    advisories.append(details);
+  }
 }
 
 function step(title, state, description, time, link) {
@@ -1092,6 +1100,7 @@ const validators = {
     && optionalStrings(data.enrichment_errors) && typeof data.project === 'string',
   release: data => typeof data?.status === 'string' && advisoryTuples(data.removed_findings)
     && advisoryTuples(data.remaining_findings) && policyShape(data.policy)
+    && optionalStrings(data.skipped_updates) && optionalStrings(data.update_evidence?.skipped)
     && (data.update_evidence?.changes === undefined || records(data.update_evidence.changes, change => typeof change.package === 'string')),
   health: data => isObject(data?.service) && isObject(data.release),
   alert: data => typeof data?.status === 'string' && strings(data.advisories)

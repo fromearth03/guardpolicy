@@ -35,6 +35,7 @@ def event(finding=None, *, scan_ok=True, exposed=False, **checks):
         patch_verified=checks.get('patch_verified', False),
         scan_ok=scan_ok,
         candidate_deployed=checks.get('candidate_deployed', False),
+        remaining_findings=checks.get('remaining_findings', 0.0),
     )
 
 

@@ -17,6 +17,7 @@ public interface RemediationTool {
      * @param baseline complete authorized baseline scan of a configured sandbox
      * @param approvedPackages exact affected dependencies authorized for staging
      * @return open transaction; caller must close it
+     * @throws NoUpdateException if none of the approved packages can be updated
      * @throws IOException if staging or locking fails
      * @throws InterruptedException if cancelled before the transaction is returned
      * Postcondition: the baseline remains active and the candidate can be checked.
@@ -35,6 +36,26 @@ public interface RemediationTool {
         return Optional.empty();
     }
 
+    /** Reports that no approved package has a usable update. No candidate exists in this case. */
+    final class NoUpdateException extends IOException {
+        private final List<String> reasons;
+
+        /**
+         * Keeps one reason for each package.
+         * @param reasons nonnull reasons, defensively copied
+         */
+        public NoUpdateException(List<String> reasons) {
+            super("No update is possible: " + String.join("; ", reasons));
+            this.reasons = List.copyOf(reasons);
+        }
+
+        /**
+         * Returns the reasons in package order.
+         * @return immutable list
+         */
+        public List<String> reasons() { return reasons; }
+    }
+
     /** A release session confined to the project worker that opened it. */
     interface ReleaseTransaction extends AutoCloseable {
         /**
@@ -49,6 +70,12 @@ public interface RemediationTool {
          * Postcondition: the transaction is unchanged.
          */
         Path inventoryPath();
+
+        /**
+         * Explains which affected packages the candidate does not update.
+         * @return immutable reasons, empty when every affected package was updated
+         */
+        default List<String> skipped() { return List.of(); }
 
         /**
          * Reports whether the candidate includes a cross-major update.

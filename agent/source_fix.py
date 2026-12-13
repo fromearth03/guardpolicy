@@ -57,8 +57,9 @@ def read_evidence(evidence, llm_patch):
     checks.extend(['llm_patch_verified'] if llm_patch else ['preflight_passed', 'activation_healthy'])
     if any(evidence[key] is not True for key in checks):
         raise ValueError('Unverified release.')
-    if evidence['remaining_findings'] != 0:
-        raise ValueError('The release has remaining advisories.')
+    cleared, remaining = ({tuple(row) for row in evidence[key]} for key in ('cleared', 'remaining_findings'))
+    if not cleared or cleared & remaining:
+        raise ValueError('The release did not remove an advisory.')
     changes = sorted((row['package'], row['from'], row['to']) for row in evidence['changes']
                      if row['ecosystem'] == 'npm')
     if not changes or any(not NPM_NAME.fullmatch(name) or not NPM_VERSION.fullmatch(old)
@@ -79,7 +80,12 @@ def pull_body(changes, evidence, release, llm_patch, prior, fixed):
     lines.extend(['', '## Cleared advisories'])
     lines.extend(f'- `{advisory}` for `{package}` ({ecosystem})'
                  for ecosystem, package, advisory in sorted(evidence['cleared']))
-    lines.extend(['', '## Verification', '- npm test: passed', '- Rescan: complete, 0 remaining advisories'])
+    remaining = sorted(evidence['remaining_findings'])
+    if remaining:
+        lines.extend(['', '## Still open, needs a person'])
+        lines.extend(f'- `{advisory}` for `{package}` ({ecosystem})' for ecosystem, package, advisory in remaining)
+    lines.extend(['', '## Verification', '- npm test: passed',
+                  f'- Rescan: complete, no new advisories, {len(remaining)} remaining'])
     if llm_patch:
         lines.extend(['', 'This LLM patch needs human review. The baseline is still active.',
                       f'Model: `{evidence["model"]}`',

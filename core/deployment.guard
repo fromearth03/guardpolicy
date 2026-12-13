@@ -18,3 +18,4 @@ RULE "16 Deploy approved LLM patch" WHEN llm_patch == true AND llm_patch_verifie
 RULE "17 Review unknown severity" WHEN affected == true AND cvss_known == false THEN manual_review;
 RULE "18 Review unknown exploit probability" WHEN affected == true AND epss_known == false THEN manual_review;
 RULE "19 Review source checker finding" WHEN source_review == true AND source_checker_findings >= 1 THEN manual_review;
+RULE "20 Review remaining findings" WHEN affected == true AND patch_verified == true AND remaining_findings >= 1 THEN manual_review;

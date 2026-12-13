@@ -49,9 +49,18 @@ class ControllerTests(unittest.TestCase):
                          ['manual_review' in result['actions'] for result in results[:4]])
         self.assertFalse([name for name in results[4]['matchedRules'] if 'unknown' in name])
 
-    def test_remaining_advisory_prevents_promotion(self):
-        baseline = report([self.finding])
-        self.assertEqual('blocked', check_candidate(baseline, baseline, tests_passed=True, health_ok=True)['status'])
+    def test_partial_fix_needs_fewer_advisories_and_no_new_one(self):
+        second, new = self.finding | {'id': 'TEST-2'}, self.finding | {'id': 'TEST-3'}
+        baseline = report([self.finding, second])
+
+        def check(*findings):
+            return check_candidate(baseline, report(findings), tests_passed=True, health_ok=True)
+
+        partial = check(second)
+        self.assertEqual('eligible', partial['status'])
+        self.assertIn('manual_review', partial['policy']['actions'])
+        for findings in ((self.finding, second), (new,), (second, new)):
+            self.assertEqual('blocked', check(*findings)['status'], findings)
 
     def test_unresolved_python_inputs_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:

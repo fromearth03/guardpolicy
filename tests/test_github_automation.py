@@ -26,7 +26,7 @@ EVIDENCE = {
     'changes': [{'ecosystem': 'npm', 'package': 'lodash', 'from': BEFORE, 'to': AFTER}],
     'cleared': [['npm', 'lodash', 'GHSA-35jh-r3h4-6jhm']],
     'tests_passed': True, 'preflight_passed': True, 'activation_healthy': True,
-    'scans_complete': True, 'remaining_findings': 0,
+    'scans_complete': True, 'remaining_findings': [],
 }
 
 
@@ -169,9 +169,9 @@ class GitHubAutomationTest(unittest.TestCase):
                 (npm / file).write_text(content)
         _link(self.store / 'active', self.store / 'versions' / RELEASE)
 
-    def publish(self, *, auto_merge=True, waits=None):
+    def publish(self, *, auto_merge=True, waits=None, evidence=EVIDENCE):
         return SourceFix(self.github, auto_merge=auto_merge,
-                         wait=([] if waits is None else waits).append).publish(self.store, 'baseline', RELEASE, EVIDENCE)
+                         wait=([] if waits is None else waits).append).publish(self.store, 'baseline', RELEASE, evidence)
 
     def writes(self):
         return [(method, path, body) for method, path, body in self.fake.calls if method != 'GET']
@@ -190,6 +190,16 @@ class GitHubAutomationTest(unittest.TestCase):
                          '4.17.20` -> `4.17.21', 'Cleared advisories', 'npm test: passed',
                          'Post-switch proxy health: passed', 'Rescan: complete', RELEASE):
             self.assertIn(evidence, pull[2]['body'])
+
+    def test_partial_fix_lists_what_is_still_open(self):
+        left = ['npm', 'minimist', 'GHSA-xvch-5gv4-984h']
+        self.assertEqual('failed', self.publish(evidence=EVIDENCE | {'cleared': []})['status'])
+        self.assertEqual('failed', self.publish(evidence=EVIDENCE | {'remaining_findings': EVIDENCE['cleared']})['status'])
+        self.assertEqual([], self.writes())
+        self.assertEqual('open', self.publish(auto_merge=False, evidence=EVIDENCE | {'remaining_findings': [left]})['status'])
+        body = self.writes()[-1][2]['body']
+        self.assertIn('## Still open, needs a person\n- `GHSA-xvch-5gv4-984h` for `minimist` (npm)', body)
+        self.assertIn('no new advisories, 1 remaining', body)
 
     def test_repeat_reuses_open_pr_and_retains_merge_evidence_after_squash(self):
         self.assertEqual('open', self.publish(auto_merge=False)['status'])

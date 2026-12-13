@@ -1,7 +1,11 @@
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from agent import sandbox_update
+from agent.feeds import FeedError
 from agent.sandbox_packages import direct_dependencies, update_pin
 from agent.sandbox_update import plan_updates
 
@@ -26,35 +30,92 @@ class SandboxUpdateTests(unittest.TestCase):
 
         def advisories(ecosystem, package, version):
             queried.append(version)
-            return version != '1.0.3'
+            return set() if version == '1.0.3' else {'FIXTURE-0'}
 
-        updates = plan_updates(
+        updates, skipped = plan_updates(
             self.report(['1.0.1', '1.0.2']),
             {('npm', 'example')},
             lambda *_: ['1.0.0', '1.0.1', '1.0.2', '1.0.3', '2.0.0'],
             lookup=advisories,
         )
         self.assertEqual(queried, ['1.0.1', '1.0.2', '1.0.3'])
+        self.assertEqual({}, skipped)
         self.assertEqual(updates[0]['to'], '1.0.3')
         self.assertEqual(updates[0]['advisories'], ['FIXTURE-0', 'FIXTURE-1'])
 
     def test_does_not_cross_major_under_sandbox_policy(self):
-        with self.assertRaisesRegex(ValueError, 'same-major'):
-            plan_updates(self.report(['2.0.0']), {('npm', 'example')},
-                         lambda *_: ['2.0.0'], lookup=lambda *_: False)
+        changes, skipped = plan_updates(self.report(['2.0.0']), {('npm', 'example')},
+                                        lambda *_: ['2.0.0'], lookup=lambda *_: set())
+        self.assertEqual([], changes)
+        self.assertIn('same major', skipped['npm', 'example', '1.0.0'])
 
     def test_does_not_use_unpublished_fix(self):
-        with self.assertRaisesRegex(ValueError, 'same-major'):
-            plan_updates(self.report(['1.0.5']), {('npm', 'example')},
-                         lambda *_: ['1.0.1'], lookup=lambda *_: False)
+        changes, skipped = plan_updates(self.report(['1.0.5']), {('npm', 'example')},
+                                        lambda *_: ['1.0.1'], lookup=lambda *_: {'FIXTURE-0'})
+        self.assertEqual([], changes)
+        self.assertEqual(1, len(skipped))
+
+    def test_one_package_without_a_fix_does_not_stop_the_others(self):
+        report = self.report(['1.0.1'])
+        for name, fixes in (('transitive', ['1.0.1']), ('abandoned', []), ('offline', ['1.0.1'])):
+            report['inventory']['dependencies'].append({'ecosystem': 'npm', 'name': name, 'version': '1.0.0'})
+            report['findings'].append(report['findings'][0] | {'package': name, 'fixed_versions': fixes})
+
+        def lookup(_, name, __):
+            if name == 'offline':
+                raise FeedError('no answer')
+            return set()
+
+        changes, skipped = plan_updates(report, {('npm', name) for name in ('example', 'abandoned', 'offline')},
+                                        lambda *_: ['1.0.1'], lookup=lookup)
+        self.assertEqual(['example'], [change['package'] for change in changes])
+        self.assertEqual(['abandoned', 'offline', 'transitive'], [name for _, name, _ in skipped])
+
+    def test_uses_the_best_partial_fix_and_never_a_version_with_a_new_advisory(self):
+        left = {'1.0.1': {'FIXTURE-0', 'FIXTURE-1'}, '1.0.2': {'FIXTURE-1'}, '1.0.3': {'FIXTURE-2', 'NEW'}}
+        report = self.report(['1.0.1', '1.0.2', '1.0.3'])
+        (change,), skipped = plan_updates(report, {('npm', 'example')}, lambda *_: list(left),
+                                          lookup=lambda _, __, version: left[version])
+        self.assertEqual(('1.0.2', ['FIXTURE-1']), (change['to'], change['remaining']))
+        self.assertEqual({}, skipped)
+        changes, skipped = plan_updates(report, {('npm', 'example')}, lambda *_: ['1.0.3'],
+                                        lookup=lambda _, __, version: left[version])
+        self.assertEqual(([], 1), (changes, len(skipped)))
+
+    def test_build_keeps_the_updates_that_install(self):
+        changes = [{'ecosystem': 'npm', 'package': name, 'from': '1.0.0', 'to': '1.0.1'} for name in 'abc']
+        built = []
+
+        def build(_, candidate, selected):
+            names = [item['package'] for item in selected]
+            candidate.mkdir(exist_ok=True)
+            if 'b' in names:
+                raise subprocess.CalledProcessError(1, 'npm')
+            built.append(names)
+            return {('npm', 'b', (1, 0, 0, 0))}
+
+        with TemporaryDirectory() as temporary, patch.object(sandbox_update, '_build', build), \
+                patch.object(sandbox_update, 'direct_dependencies', return_value=set()), \
+                patch.object(sandbox_update, 'plan_updates', side_effect=lambda *_, **__: (
+                    list(changes), {('npm', 'removed-with-a', '1.0.0'): 'not direct'})):
+            baseline = Path(temporary) / 'baseline'
+            baseline.mkdir()
+            accepted, skipped = sandbox_update._stage(baseline, {}, 'candidate')
+            self.assertEqual(['a', 'c'], [item['package'] for item in accepted])
+            self.assertEqual(['a', 'c'], built[-1])
+            self.assertEqual(['npm b 1.0.0 was not updated: the package manager reported an error'], skipped)
+            changes[:] = changes[1:2]
+            accepted, skipped = sandbox_update._stage(baseline, {}, 'candidate')
+            self.assertEqual(([], 2), (accepted, len(skipped)))
+            self.assertFalse((baseline.parent / 'candidate').exists())
 
     def test_maven_numeric_release_without_patch_component(self):
         report = self.report(['2.7.0'])
         dependency = {'ecosystem': 'Maven', 'name': 'commons-io:commons-io', 'version': '2.6'}
         report['inventory']['dependencies'] = [dependency]
         report['findings'][0].update(ecosystem='Maven', package=dependency['name'], version='2.6')
-        changes = plan_updates(report, {('Maven', dependency['name'])},
-                               lambda *_: ['2.7', '2.8.0'], lookup=lambda *_: False)
+        changes, _ = plan_updates(report, {('Maven', dependency['name'])},
+                               lambda *_: ['2.7', '2.8.0'], lookup=lambda *_: set())
         self.assertEqual(changes[0]['to'], '2.7')
 
     def test_pin_updates_preserve_other_dependency_declarations(self):
