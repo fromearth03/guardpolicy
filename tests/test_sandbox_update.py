@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -6,6 +8,7 @@ from unittest.mock import patch
 
 from agent import sandbox_update
 from agent.feeds import FeedError
+from agent.release import activate
 from agent.sandbox_packages import direct_dependencies, update_pin
 from agent.sandbox_update import plan_updates
 
@@ -98,8 +101,8 @@ class SandboxUpdateTests(unittest.TestCase):
                 patch.object(sandbox_update, 'direct_dependencies', return_value=set()), \
                 patch.object(sandbox_update, 'plan_updates', side_effect=lambda *_, **__: (
                     list(changes), {('npm', 'removed-with-a', '1.0.0'): 'not direct'})):
-            baseline = Path(temporary) / 'baseline'
-            baseline.mkdir()
+            baseline = Path(temporary) / 'versions/baseline'
+            baseline.mkdir(parents=True)
             accepted, skipped = sandbox_update._stage(baseline, {}, 'candidate')
             self.assertEqual(['a', 'c'], [item['package'] for item in accepted])
             self.assertEqual(['a', 'c'], built[-1])
@@ -108,6 +111,36 @@ class SandboxUpdateTests(unittest.TestCase):
             accepted, skipped = sandbox_update._stage(baseline, {}, 'candidate')
             self.assertEqual(([], 2), (accepted, len(skipped)))
             self.assertFalse((baseline.parent / 'candidate').exists())
+
+    def test_cleanup_keeps_releases_that_are_still_needed(self):
+        with TemporaryDirectory() as temporary:
+            store = Path(temporary)
+            names = [f'candidate-{index:012x}' for index in range(10)]
+            for index, name in enumerate([*names, 'baseline', 'operator-copy']):
+                path = store / 'versions' / name
+                path.mkdir(parents=True)
+                os.utime(path, (index, index))
+            (store / 'active').symlink_to(store / 'versions' / names[0])
+            (store / 'previous').symlink_to(store / 'versions' / names[1])
+            reviews = store / 'llm-repair/reviews'
+            reviews.mkdir(parents=True)
+            (reviews / f'{names[0]}.json').write_text('not json')
+            sandbox_update.remove_old_candidates(store, keep=3)
+            self.assertEqual(12, len(list((store / 'versions').iterdir())))
+            (reviews / f'{names[0]}.json').write_text(json.dumps({'candidate': names[2]}))
+            sandbox_update.remove_old_candidates(store, keep=3)
+            self.assertEqual({*names[:3], *names[7:], 'baseline', 'operator-copy'},
+                             {path.name for path in (store / 'versions').iterdir()})
+
+    def test_activation_remembers_the_previous_release(self):
+        with TemporaryDirectory() as temporary:
+            store = Path(temporary)
+            for name in ('baseline', 'candidate-000000000001'):
+                (store / 'versions' / name).mkdir(parents=True)
+                activate(store, store / 'versions' / name)
+            activate(store, store / 'versions' / name)
+            self.assertEqual(['candidate-000000000001', 'baseline'],
+                             [(store / pointer).resolve().name for pointer in ('active', 'previous')])
 
     def test_maven_numeric_release_without_patch_component(self):
         report = self.report(['2.7.0'])

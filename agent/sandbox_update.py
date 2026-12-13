@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import json
 from pathlib import Path
 import re
 import shutil
@@ -24,6 +25,8 @@ FIXTURE = ROOT / 'fixtures' / 'auto-update'
 OSV_QUERY = 'https://api.osv.dev/v1/query'
 NAME = re.compile(r'@?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*')
 MAVEN_NAME = re.compile(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*:[A-Za-z0-9_][A-Za-z0-9_.-]*')
+CANDIDATE = re.compile(r'candidate-[0-9a-f]{12}')
+KEEP_CANDIDATES = 5
 # Failures of one package. Other packages can still be updated.
 UPDATE_ERRORS = (ValueError, KeyError, TypeError, OSError, FeedError, subprocess.SubprocessError)
 VERSION = re.compile(r'v?[0-9]+(?:\.[0-9]+){0,3}')
@@ -215,12 +218,30 @@ def stage_sandbox(store, expected_release, baseline_scan, *, allow_major_upgrade
         return {'candidate': name if changes else None, 'changes': changes, 'skipped': skipped}
 
 
+def remove_old_candidates(store, keep=KEEP_CANDIDATES):
+    """Delete old staged releases, except the active one, the previous one and those under review."""
+    versions = store / 'versions'
+    needed = {(store / name).resolve().name for name in ('active', 'previous')}
+    try:
+        for receipt in (store / 'llm-repair/reviews').glob('*.json'):
+            needed |= {receipt.stem, json.loads(receipt.read_text())['candidate']}
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # An unreadable review may protect any release, so keep them all.
+    candidates = [path for path in versions.iterdir()
+                  if CANDIDATE.fullmatch(path.name) and path.is_dir() and not path.is_symlink()]
+    candidates.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    for path in candidates[keep:]:
+        if path.name not in needed:
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def _stage(baseline, baseline_scan, name, *, allow_major_upgrade=False):
     """Build a candidate with every update that works and report the reasons for the others."""
     changes, skipped = plan_updates(baseline_scan, direct_dependencies(baseline),
                                     lambda ecosystem, package: available_versions(baseline, ecosystem, package),
                                     allow_major_upgrade=allow_major_upgrade)
     candidate = baseline.parent / name
+    remove_old_candidates(baseline.parent.parent)
     if not changes:
         return [], describe(skipped)
     try:
