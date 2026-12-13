@@ -25,6 +25,7 @@ final class DecisionLog {
     static final int MAX_DECISIONS = 500;
     /** Newest log files kept in a directory. Files with source-review evidence are never removed. */
     static final int MAX_FILES = 100;
+    private static final List<String> EVIDENCE = List.of("\"sourceReview\"", "\"promoted\"", "\"rolled_back\"");
     private static final String PATTERN = "agent-events-*.json";
     private final Path path;
     private final List<Decision> decisions = new ArrayList<>();
@@ -106,7 +107,7 @@ final class DecisionLog {
         return path.resolveSibling(stem + "." + (archived / MAX_DECISIONS + 1) + ".json");
     }
 
-    /** Keeps the newest log files. Cleanup is optional work, so a failure leaves the files in place. */
+    /** Keeps the newest log files and all release or source review evidence. Cleanup is optional work, so a failure leaves the files in place. */
     private void removeOldFiles() {
         record Log(Path file, long modified) { }
         try {
@@ -119,7 +120,8 @@ final class DecisionLog {
             }
             logs.sort(Comparator.comparingLong(Log::modified).reversed());
             for (Log old : logs.subList(Math.min(MAX_FILES, logs.size()), logs.size())) {
-                if (!Files.readString(old.file()).contains("\"sourceReview\"")) Files.delete(old.file());
+                String text = Files.readString(old.file());
+                if (EVIDENCE.stream().noneMatch(text::contains)) Files.delete(old.file());
             }
         } catch (IOException | DirectoryIteratorException error) {
             System.err.println("GuardPolicy could not remove old decision logs: " + error);

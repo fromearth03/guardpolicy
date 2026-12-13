@@ -563,7 +563,7 @@ What exists:
 - The remote is `origin` on GitHub.
 
 - Changes reach `develop` through pull requests. The `Dependency security` workflow
-  must pass first. A merge into `develop` also deploys the live demo.
+  runs on each one. A merge into `develop` also deploys the live demo.
 
 Use `git shortlog -sn` and the pull request pages for the current authors and reviews.
 
@@ -577,10 +577,12 @@ verify exactly-once dispatch for concurrent duplicates within the recent alert c
 
 1. Historical test-first order cannot be shown from commits `ff5569e` and `92963c8`,
    which included both code and tests.
-2. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
+2. Git flow: pull requests exist, but none has a peer review yet, and all commits up to
+   13 December 2026 have one author (section 13).
+3. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
    (`Engine.java:56`) but not by the compiler.
-3. `DecisionLog.append` rewrites the current JSON array atomically, so readers never see a
+4. `DecisionLog.append` rewrites the current JSON array atomically, so readers never see a
    partial file. A file holds at most 500 decisions. Then the log continues in a new file.
-4. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
+5. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
    Mermaid tool in this environment. Render them (for example with GitHub or
    `mmdc`) before submission.

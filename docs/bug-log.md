@@ -209,3 +209,13 @@
   and the limit is 64 MiB. The deployment script checked the shop and the webhook only. It now
   checks the dashboard too.
 - Regression. `DashboardStartTest.test_dashboard_starts_without_loading_the_scanner`.
+
+## Routine scans hid older deployments
+
+- Symptom. The Agent page showed zero deployments, although the log files held five
+  deployments and one rollback.
+- Root cause and fix. The page reads the newest 1,000 decisions. With a scan every five
+  minutes, those cover about three days. Older deployments and rollbacks now stay in the list,
+  and log cleanup never deletes a file that holds one.
+- Regression. `test_old_deployments_stay_visible_behind_many_routine_scans` and
+  `DecisionLogTest.rotationKeepsANewestWindowAndAllEvidence`.

@@ -109,7 +109,8 @@ Check commands come from the operator's sandbox configuration. Alerts, manual
 review and isolation requests are recorded in the decision log. The legacy
 Python report and dashboard commands still read and write their existing report
 formats. The Java agent writes a separate log for each run and starts a new file after 500
-decisions. It keeps the newest 100 files and every file with a source review.
+decisions. It keeps the newest 100 files and every
+file with a deployment, a rollback or a source review.
 
 ## Worker failure
 

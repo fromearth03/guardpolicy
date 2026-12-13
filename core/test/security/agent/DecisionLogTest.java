@@ -37,10 +37,11 @@ class DecisionLogTest {
             List.of(note(read(archive).get(0)), note(read(directory.resolve("agent-events-run.2.json")).get(0))));
     }
 
-    @Test void rotationKeepsANewestWindowAndEverySourceReview() throws Exception {
+    @Test void rotationKeepsANewestWindowAndAllEvidence() throws Exception {
         for (int index = 0; index < DecisionLog.MAX_FILES + 5; index++) {
             Path old = directory.resolve("agent-events-old" + index + ".json");
-            Files.writeString(old, index == 0 ? "[{\"sourceReview\": {}}]" : "[]");
+            Files.writeString(old, index == 0 ? "[{\"sourceReview\": {}}]"
+                : index == 1 ? "[{\"status\": \"promoted\"}]" : "[]");
             Files.setLastModifiedTime(old, FileTime.fromMillis(1000L * (index + 1)));
         }
         Files.writeString(directory.resolve("unrelated.json"), "[]");
@@ -48,12 +49,13 @@ class DecisionLogTest {
         append(log, 0, DecisionLog.MAX_DECISIONS + 1);
         var names = files();
         assertTrue(names.contains("agent-events-old0.json"), "Source review evidence must stay");
-        assertFalse(names.contains("agent-events-old1.json"));
+        assertTrue(names.contains("agent-events-old1.json"), "Deployment evidence must stay");
+        assertFalse(names.contains("agent-events-old2.json"));
         assertTrue(names.contains("agent-events-old" + (DecisionLog.MAX_FILES + 4) + ".json"));
         assertTrue(names.contains("agent-events-run.json") && names.contains("agent-events-run.1.json"));
         assertTrue(names.contains("unrelated.json"));
-        // The current log, the kept source review and the unrelated file come on top of the window.
-        assertEquals(DecisionLog.MAX_FILES + 3, names.size());
+        // The current log, the two kept logs and the unrelated file come on top of the window.
+        assertEquals(DecisionLog.MAX_FILES + 4, names.size());
     }
 
     private static void append(DecisionLog log, int first, int count) throws Exception {
