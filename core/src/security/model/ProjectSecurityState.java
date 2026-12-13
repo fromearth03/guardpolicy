@@ -6,16 +6,20 @@ import java.util.Optional;
 
 /**
  * AF: the latest scan provides current findings, scan time and security health for one project.
+ * When failed is set, the project is no longer being scanned and the latest scan is history.
  * RI: the project path is absolute and normalized, and any current scan belongs to that project.
  * Safety from rep exposure: the only exposed objects are immutable scan snapshots.
- * Thread safety argument: all accesses to the current observation synchronize on this object.
+ * Thread safety argument: all accesses to the current observation and flag synchronize on this object.
  */
 public final class ProjectSecurityState {
     private final Path project;
     private ScanEvent latest;
+    private boolean failed;
 
     /** Security health of the latest known inventory. */
     public enum Health {
+        /** Scanning stopped after a crash, so earlier results may be out of date. */
+        FAILED,
         /** No scan has been recorded. */
         UNKNOWN,
         /** The latest scan did not cover the whole inventory or advisory lookup. */
@@ -64,6 +68,16 @@ public final class ProjectSecurityState {
     }
 
     /**
+     * Marks the project as no longer being scanned.
+     * Postcondition: health is FAILED for the rest of this object's lifetime.
+     */
+    public synchronized void fail() {
+        assert checkRep();
+        failed = true;
+        assert checkRep();
+    }
+
+    /**
      * Returns the most recent accepted scan.
      * @return latest immutable observation if present
      * Postcondition: the project is unchanged.
@@ -76,14 +90,14 @@ public final class ProjectSecurityState {
     }
 
     /**
-     * Derives health from the latest scan: UNKNOWN without a scan, INCOMPLETE for an incomplete scan,
-     * FINDINGS for a complete scan with findings, otherwise CLEAN.
+     * Derives health from the failure flag and the latest scan: FAILED after a crash, UNKNOWN without
+     * a scan, INCOMPLETE for an incomplete scan, FINDINGS for a complete scan with findings, otherwise CLEAN.
      * @return current security health
      * Postcondition: the project is unchanged.
      */
     public synchronized Health health() {
         assert checkRep();
-        Health result = latest == null ? Health.UNKNOWN : !latest.complete() ? Health.INCOMPLETE
+        Health result = failed ? Health.FAILED : latest == null ? Health.UNKNOWN : !latest.complete() ? Health.INCOMPLETE
             : latest.findings().isEmpty() ? Health.CLEAN : Health.FINDINGS;
         assert checkRep();
         return result;

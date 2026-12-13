@@ -5,7 +5,7 @@ import sys
 
 from .controller import scan, scan_data, write_report
 from .inventory import _purl_dependency, _text
-from .llm_repair import GeminiRepairClient, app_sources, apply_patch, npm_release_notes
+from .llm_repair import MAX_REPAIRS, GeminiRepairClient, NpmRepair, npm_release_notes
 from .release import REVIEW_ONLY, _check, _link, locked_release, require_deployable, review_path
 from .sandbox_update import active_sandbox
 from .source_fix import RELEASE, check_review
@@ -107,6 +107,7 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
         client = GeminiRepairClient(store / 'llm-repair') if npm_changes and review is None else None
         unavailable_reason, skipped_attempts = client.cooldown_status() if client is not None else (None, [])
         llm_available = client is not None and client.configured and unavailable_reason is None
+        repair = NpmRepair(staged / 'npm', npm_changes[0], client, npm_release_notes) if client is not None else None
         tests = preflight = activated = healthy = False
         try:
             ready = {'project': str(staged_scan), 'candidate': candidate,
@@ -122,12 +123,19 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
             reply(**ready)
             for line in sys.stdin:
                 operation = line.strip()
-                if operation.startswith('{') and llm_available and not activated:
+                if operation.startswith('{') and repair is not None and not activated:
                     request = json.loads(operation)
-                    if request.get('operation') != 'llm_repair' or not isinstance(request.get('test_output'), str):
+                    patch = None
+                    if (request.get('operation') == 'llm_repair' and isinstance(request.get('test_output'), str)
+                            and llm_available):
+                        patch = _repair_npm(staged, repair, request['test_output'])
+                        llm_available = patch is not None and repair.tries < MAX_REPAIRS
+                    elif (request.get('operation') == 'llm_result' and type(request.get('tests_passed')) is bool
+                            and repair.tries):
+                        client.settle(request['tests_passed'])
+                        llm_available = False
+                    else:
                         raise ValueError('Invalid structured release operation')
-                    llm_available = False
-                    patch = _repair_npm(staged, npm_changes[0], client, request['test_output'])
                     reply(patch=patch, llm_attempts=client.attempts, llm_unavailable_reason=client.unavailable_reason)
                 elif operation == 'test' and not activated and not external_checks:
                     require_deployable(staged)
@@ -166,21 +174,12 @@ def release_session(store: Path, candidate: str, baseline: str, *, external_chec
                 _link(pointer, prior)
 
 
-def _repair_npm(staged, change, client, test_output):
-    root = staged / 'npm'
+def _repair_npm(staged, repair, test_output):
     try:
-        require_deployable(staged)
-        sources = app_sources(root)
-        if not sources:
-            return None
-        proposal = client.propose_patch(package=change['package'], from_version=change['from'],
-                                        to_version=change['to'], test_output=test_output,
-                                        release_notes=lambda: npm_release_notes(change), source_files=sources)
-        if proposal is None:
-            return None
+        if not repair.tries:
+            require_deployable(staged)
+        # The marker is written first, so a crash can never leave a deployable patched candidate.
         write_report(staged / REVIEW_ONLY, {'llm_patch': True})
-        apply_patch(root, proposal['files'], sources)
-        return {'package': change['package'], 'from': change['from'], 'to': change['to'],
-                'model': proposal['model'], 'files': {file['path']: file['contents'] for file in proposal['files']}}
+        return repair.request(test_output)
     except (OSError, ValueError):
         return None

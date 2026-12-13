@@ -131,8 +131,17 @@ def review_report(payload, commit):
         if file not in selected or not isinstance(reason, str):
             raise ValueError('Invalid skipped source file')
         skipped.append({'file': file, 'reason': reason[:240]})
-    return {'language': 'c-cpp', 'model': 'linevul', 'commit': commit, 'threshold': 0.5,
-            'files': files, 'functions': functions, 'findings': findings, 'skipped_files': skipped}
+    report = {'language': 'c-cpp', 'model': 'linevul', 'commit': commit, 'threshold': 0.5,
+              'files': files, 'functions': functions, 'findings': findings, 'skipped_files': skipped}
+    if 'other_findings' in payload:
+        # Checker results outside every scored function, for example in a macro.
+        items = payload['other_findings']
+        checked = analyzer_findings(items, 1, 2**31 - 1)
+        report['other_findings'] = [{'file': source_path(item['file']), **finding}
+                                    for item, finding in zip(items, checked)]
+        if any(item['file'] not in selected for item in report['other_findings']):
+            raise ValueError('Invalid source analyzer file')
+    return report
 
 
 def import_run(github, run_id, commit):

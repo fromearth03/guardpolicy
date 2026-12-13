@@ -339,6 +339,11 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
             }
         }
         /** {@inheritDoc} */
+        @Override public void llmResult(boolean testsPassed) throws IOException, InterruptedException {
+            readLlmEvidence(request(JSON.toJson(Map.of("operation", "llm_result", "tests_passed", testsPassed)),
+                OPERATION_TIMEOUT_SECONDS));
+        }
+        /** {@inheritDoc} */
         @Override public boolean test() throws IOException, InterruptedException { return run("test"); }
         /** {@inheritDoc} */
         @Override public boolean preflight() throws IOException, InterruptedException { return run("preflight"); }

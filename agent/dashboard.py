@@ -15,6 +15,8 @@ from .admin_http import RequestError, read_body, request_length, response
 from .review import SUPPORTED
 
 WEB = Path(__file__).resolve().parents[1] / 'web'
+# Decisions sent to the browser when the history spans several log files.
+MAX_EVENTS = 1000
 FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <rect width="32" height="32" rx="8" fill="#1a373e"/>
 <path d="M16 5l8 4v7c0 7-8 11-8 11s-8-4-8-11V9l8-4zm-4 11 3 3 5-6"
@@ -163,20 +165,35 @@ def decision_logs(directory):
     return [path for _, path in sorted(candidates, reverse=True)]
 
 
-def agent_events(directory, configured_log):
-    if configured_log is None:
-        configured_log = next(iter(decision_logs(directory)), None)
-    if configured_log is None:
-        return None
-    events = read_json(configured_log)
+def read_events(path):
+    events = read_json(path)
     if events is not None and (not isinstance(events, list) or any(not isinstance(event, dict) for event in events)):
         raise ValueError('Expected a Java agent decision log array')
     return events
 
 
+def agent_events(directory, configured_log):
+    """Return one configured log, or the latest decisions across rotated files and agent restarts."""
+    if configured_log is not None:
+        return read_events(configured_log)
+    history = None
+    for path in decision_logs(directory):
+        events = read_events(path)
+        if events is not None:
+            history = events + (history or [])
+        if history is not None and len(history) >= MAX_EVENTS:
+            return history[-MAX_EVENTS:]
+    return history
+
+
 def latest_source_review(directory, configured_log):
     for path in [configured_log] if configured_log else decision_logs(directory):
-        for event in reversed(agent_events(directory, path) or []):
+        try:
+            if b'"sourceReview"' not in path.read_bytes():
+                continue  # Most logs hold only dependency scans and need no parsing.
+        except FileNotFoundError:
+            continue
+        for event in reversed(read_events(path) or []):
             evidence = event.get('sourceReview')
             if event.get('source') == 'SOURCE_REVIEW' and event.get('status') == 'reviewed' and evidence:
                 return {**evidence['report'], 'timestamp': event['timestamp'],

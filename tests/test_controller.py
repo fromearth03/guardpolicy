@@ -5,6 +5,7 @@ import unittest
 from agent.controller import check_candidate, scan
 from agent.feeds import FeedError
 from agent.inventory import collect
+from agent.policy import evaluate, event
 
 
 class Unavailable:
@@ -39,6 +40,14 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual('blocked', check_candidate(baseline, clean, tests_passed=True, health_ok=False)['status'])
         removed_dependency = report(packages=(), status='clean')
         self.assertEqual('blocked', check_candidate(baseline, removed_dependency, tests_passed=True, health_ok=True)['status'])
+
+    def test_unknown_scores_go_to_a_human_and_measured_zero_does_not(self):
+        base = self.finding | {'fixed_versions': ['2.0.0'], 'cvss': 0.0, 'epss': 0.0}
+        cases = [base, base | {'cvss': None}, base | {'epss': None}]
+        results = evaluate([event(finding) for finding in cases] + [event(), event({'package': 'candidate'})])
+        self.assertEqual([False, True, True, False],
+                         ['manual_review' in result['actions'] for result in results[:4]])
+        self.assertFalse([name for name in results[4]['matchedRules'] if 'unknown' in name])
 
     def test_remaining_advisory_prevents_promotion(self):
         baseline = report([self.finding])

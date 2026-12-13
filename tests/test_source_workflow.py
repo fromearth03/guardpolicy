@@ -91,6 +91,17 @@ class ArchiveTests(unittest.TestCase):
                 source['functions'][0]['analyzer_findings'] = [{**ANALYZER_FINDING, **changes}]
                 review_report(source, SHA)
 
+    def test_findings_outside_functions_are_optional_and_must_name_a_reviewed_file(self):
+        source = sample()
+        self.assertNotIn('other_findings', review_report(source, SHA))
+        outside = {'file': source['files'][0], **ANALYZER_FINDING, 'line': 1}
+        source['other_findings'] = [outside]
+        self.assertEqual([outside], review_report(source, SHA)['other_findings'])
+        for changes in ({'file': 'missing.c'}, {'line': 0}, {'tool': 'unknown'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                source['other_findings'] = [outside | changes]
+                review_report(source, SHA)
+
 
 @unittest.skipUnless(CLASSES.is_file(), 'build the Java agent before testing its HTTP listener')
 class WorkflowDeliveryTests(unittest.TestCase):

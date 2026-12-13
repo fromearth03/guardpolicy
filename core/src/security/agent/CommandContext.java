@@ -21,6 +21,7 @@ import security.model.*;
  * Thread safety argument: confined to the worker processing one observation.
  */
 final class CommandContext {
+    private static final int MAX_REPAIRS = 3;
     private static final Set<String> STATUSES = Set.of(
         "incomplete", "clean", "findings", "stale", "failed", "blocked", "promoted", "rolled_back", "reviewed");
 
@@ -338,7 +339,8 @@ final class CommandContext {
     }
 
     /**
-     * Requests one source repair and runs the isolated test hook again when a proposal was applied.
+     * Requests source repairs and runs the isolated test hook after each applied proposal. Each retry
+     * receives the latest test output. At most MAX_REPAIRS proposals are tried.
      * @throws InterruptedException on cancellation
      * Precondition: policy allowed repair of a staged candidate after its external tests failed.
      * Postcondition: the repair outcome and test evidence are available for policy evaluation.
@@ -348,14 +350,22 @@ final class CommandContext {
             throw new IllegalStateException("Repair requires a failed test in the isolated hook");
         llmAttempted = true;
         record(Action.llm_repair);
+        String upgradeFailure = latestTestOutput;
         try {
-            llmPatch = release.llmRepair(latestTestOutput).orElse(null);
-            if (llmPatch == null) {
-                suppressed.add("llm_repair: no valid proposal was applied");
-                return;
+            for (int attempt = 1; attempt <= MAX_REPAIRS && !testsPassed; attempt++) {
+                var proposal = release.llmRepair(latestTestOutput).orElse(null);
+                if (proposal == null) {
+                    suppressed.add("llm_repair: no valid proposal was applied");
+                    break;
+                }
+                llmPatch = new LlmPatch(proposal.packageName(), proposal.fromVersion(), proposal.toVersion(),
+                    proposal.model(), proposal.files(), false, upgradeFailure);
+                testsPassed = testCandidate();
+                if (!testsPassed) suppressed.add("llm_repair: the tests failed with proposal " + attempt);
             }
-            testsPassed = testCandidate();
+            if (llmPatch != null) release.llmResult(testsPassed);
         } catch (IOException | RuntimeException error) {
+            testsPassed = false;
             suppressed.add("llm_repair: repair or retest failed");
         } finally {
             rememberLlmEvidence();
@@ -578,15 +588,19 @@ final class CommandContext {
                                    boolean verified, boolean deployed) {
         Advisory advisory = finding == null ? null : finding.advisory();
         String id = advisory == null ? "SCAN" : advisory.cve() == null ? advisory.id() : advisory.cve();
+        // The release candidate is judged by its checks and has no advisory scores.
+        boolean scored = finding != null && !finding.dependency().ecosystem().equals("release");
         var source = event.sourceReview();
         var evaluation = policy.policy().evaluate(new Engine.Event(Map.ofEntries(
             Map.entry("cve", id), Map.entry("package", finding == null ? "project" : finding.dependency().name()),
             Map.entry("affected", finding != null),
             Map.entry("cvss", advisory == null || advisory.cvss() == null ? 0.0 : advisory.cvss()),
             Map.entry("epss", advisory == null || advisory.epss() == null ? 0.0 : advisory.epss()),
+            Map.entry("cvss_known", !scored || advisory.cvss() != null),
+            Map.entry("epss_known", !scored || advisory.epss() != null),
             Map.entry("kev", advisory != null && Boolean.TRUE.equals(advisory.kev())),
             Map.entry("exploit", advisory != null && Boolean.TRUE.equals(advisory.publicExploit())),
-            Map.entry("exposed", exposed && finding != null && !finding.dependency().ecosystem().equals("release")),
+            Map.entry("exposed", exposed && scored),
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
             Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
@@ -595,7 +609,8 @@ final class CommandContext {
             Map.entry("llm_patch_approved", llmPatchApproved),
             Map.entry("source_review", source != null),
             Map.entry("source_score", source == null ? 0.0 : source.score()),
-            Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated())
+            Map.entry("source_corroborated", source == null ? 0.0 : (double) source.corroborated()),
+            Map.entry("source_checker_findings", source == null ? 0.0 : (double) source.checkerOnly())
         )));
         matched.addAll(evaluation.matchedRules());
         suppressed.addAll(evaluation.suppressed());

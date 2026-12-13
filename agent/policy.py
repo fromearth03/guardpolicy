@@ -22,6 +22,9 @@ def event(finding=None, *, scan_ok=True, exposed=False, **checks):
         package=finding.get('package') or 'project',
         cvss=finding.get('cvss') or 0.0,
         epss=finding.get('epss') or 0.0,
+        # A release candidate has no score fields. A finding with an empty score is unknown, not zero.
+        cvss_known=finding.get('cvss', 0) is not None,
+        epss_known=finding.get('epss', 0) is not None,
         affected=bool(finding),
         kev=finding.get('kev') is True,
         exploit=finding.get('public_exploit') is True,

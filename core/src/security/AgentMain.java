@@ -12,6 +12,9 @@ import security.agent.*;
 
 /** Java entry point for scheduled and Dependabot-triggered GuardPolicy scans. */
 public final class AgentMain {
+    /** Exit status after a worker crash, so a service manager restarts the agent. */
+    static final int CRASHED = 70;
+
     private AgentMain() { }
 
     /**
@@ -80,17 +83,20 @@ public final class AgentMain {
             }
             if (webhook != null)
                 System.out.println("Webhook listening at http://" + options.bind + ":" + webhook.port() + "/webhook/github");
-            var shutdown = new CountDownLatch(1);
+            var shutdown = new CompletableFuture<Void>();
             var hook = new Thread(() -> {
                 if (webhook != null) webhook.close();
                 supervisor.close();
-                shutdown.countDown();
+                shutdown.complete(null);
             }, "guardpolicy-shutdown");
             Runtime.getRuntime().addShutdownHook(hook);
             try {
                 var interval = Duration.ofSeconds(options.interval);
                 supervisor.startSchedule(interval, options.delayFirstScan ? interval : Duration.ZERO);
-                shutdown.await();
+                CompletableFuture.anyOf(shutdown, supervisor.failure()).get();
+            } catch (ExecutionException crash) {
+                System.err.println("GuardPolicy stopped because a project worker crashed: " + crash.getCause());
+                return CRASHED;
             } finally {
                 try { Runtime.getRuntime().removeShutdownHook(hook); }
                 catch (IllegalStateException shuttingDown) { /* JVM shutdown has already started. */ }

@@ -125,6 +125,7 @@ jobs:
           print(f"- Commit `{report['commit']}`")
           print(f"- {len(report['files'])} C/C++ files, {len(scores)} functions scored")
           print(f"- {len(report['skipped_files'])} files skipped, {len(report['findings'])} flagged lines")
+          print(f"- {len(report.get('other_findings', []))} analyzer findings outside scored functions")
           print(f"- {analyzer_findings} analyzer findings in scored functions, {corroborated} corroborated functions at the review threshold")
           if scores:
               print(f"- Highest function probability {max(scores):.6f}")

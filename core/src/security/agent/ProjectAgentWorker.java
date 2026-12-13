@@ -12,6 +12,7 @@ import security.model.*;
 /**
  * AF: one project has security state and a FIFO of pending scans or completed observations.
  * Open workers accept requests. Each queued future represents one unpublished decision.
+ * The crash future completes exceptionally if an Error ends the consumer.
  * RI: the project path is absolute and normalized, required collaborators are nonnull, and
  * each of at most 256 queued entries contains one input for this project and a result future.
  * Safety from rep exposure: inputs are immutable, callers receive copies of result futures,
@@ -32,6 +33,7 @@ final class ProjectAgentWorker {
     private final RemediationTool updater;
     private final boolean exposed;
     private final DeployHook hook;
+    private final CompletableFuture<Void> crash;
     private boolean open = true;
 
     // Thread safety argument: immutable inputs are published with a thread-safe future.
@@ -59,7 +61,7 @@ final class ProjectAgentWorker {
      */
     ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Engine.ParseResult policy,
                        AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook) {
-        this(project, registry, log, () -> policy, scanner, updater, exposed, hook);
+        this(project, registry, log, () -> policy, scanner, updater, exposed, hook, new CompletableFuture<>());
         assert policy != null;
     }
 
@@ -73,10 +75,12 @@ final class ProjectAgentWorker {
      * @param updater sandbox tool, or null
      * @param exposed whether the project is externally exposed
      * @param hook optional live release commands
+     * @param crash future shared with the supervisor, completed exceptionally if this worker crashes
      * Postcondition: the worker is open with an empty queue.
      */
     ProjectAgentWorker(Path project, AdvisoryRegistry registry, DecisionLog log, Supplier<Engine.ParseResult> policy,
-                       AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook) {
+                       AdvisorySource scanner, RemediationTool updater, boolean exposed, DeployHook hook,
+                       CompletableFuture<Void> crash) {
         this.project = project;
         this.registry = registry;
         this.log = log;
@@ -85,6 +89,7 @@ final class ProjectAgentWorker {
         this.updater = updater;
         this.exposed = exposed;
         this.hook = hook;
+        this.crash = crash;
         state = new ProjectSecurityState(project);
         synchronized (this) {
             assert checkRep();
@@ -94,7 +99,8 @@ final class ProjectAgentWorker {
     private boolean checkRep() {
         assert Thread.holdsLock(this);
         if (project == null || !project.isAbsolute() || !project.equals(project.normalize())
-                || state == null || registry == null || log == null || policy == null || scanner == null)
+                || state == null || registry == null || log == null || policy == null || scanner == null
+                || crash == null)
             return false;
         Work[] queued = queue.toArray(Work[]::new);
         for (Work work : queued) {
@@ -166,7 +172,7 @@ final class ProjectAgentWorker {
                 if (work != null) {
                     try { process(work); }
                     catch (Error error) {
-                        work.result().completeExceptionally(error);
+                        reportCrash(work, error);
                         throw error;
                     }
                 }
@@ -181,6 +187,26 @@ final class ProjectAgentWorker {
             synchronized (this) {
                 assert checkRep();
             }
+        }
+    }
+
+    /**
+     * Makes a crash visible before this worker exits. An Error can leave project state damaged, so the
+     * worker never continues. The supervisor's owner restarts the program instead.
+     * Postcondition: health is FAILED, the request and the shared crash future completed exceptionally.
+     */
+    private void reportCrash(Work work, Error error) {
+        stop();
+        state.fail();
+        try {
+            log.append(new Decision(project.toString(), work.source(), Instant.now().toString(), "failed",
+                List.of(), List.of(), List.of("Worker crashed, scanning stopped until the agent restarts: " + error),
+                List.of(), null));
+        } catch (IOException | RuntimeException | Error ignored) {
+            System.err.println("GuardPolicy could not record the worker crash");
+        } finally {
+            work.result().completeExceptionally(error);
+            crash.completeExceptionally(error);
         }
     }
 

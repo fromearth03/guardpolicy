@@ -27,7 +27,8 @@ import security.model.ScanEvent;
 import static org.junit.jupiter.api.Assertions.*;
 
 /*
- * Testing strategy: a passing retest opens a review PR, a failing retest blocks, and
+ * Testing strategy: a retest that passes on the first, second or third try opens a review PR,
+ * three failing retests block, each retry receives the latest test output, and
  * an unavailable or exhausted repair leaves the baseline active for manual review.
  * All test execution goes through the configured external hook.
  */
@@ -44,7 +45,7 @@ class LlmRepairFlowTest {
     @TempDir Path workspace;
 
     @Test void verifiedRepairOpensPullRequestWithoutActivatingCandidate() throws Exception {
-        var decision = run(true, true, true);
+        var decision = run(true, true, 1);
         assertEquals("baseline", decision.activeRelease());
         assertTrue(decision.actions().containsAll(List.of("llm_repair", "open_fix_pr", "manual_review")));
         assertFalse(decision.actions().contains("deploy_patch"));
@@ -65,21 +66,32 @@ class LlmRepairFlowTest {
     }
 
     @Test void failingRetestBlocksAndNeverPublishes() throws Exception {
-        var decision = run(true, true, false);
+        var decision = run(true, true, 4);
         assertBlocked(decision);
         assertTrue(decision.actions().contains("llm_repair"));
-        assertEquals(List.of("test", "repair", "test"), calls());
+        assertEquals(List.of("test", "repair", "test", "repair", "test", "repair", "test"), calls());
+        assertEquals(List.of(BEFORE, "patched tests failed 1", "patched tests failed 2", "result false"), outputs());
+    }
+
+    @Test void laterTryReceivesTheNewErrorAndCanStillPass() throws Exception {
+        var decision = run(true, true, 2);
+        assertEquals("open", decision.sourceFix().status());
+        assertEquals(List.of("test", "repair", "test", "repair", "test", "source_fix"), calls());
+        assertEquals(List.of(BEFORE, "patched tests failed 1", "result true"), outputs());
+        var evidence = JsonParser.parseString(Files.readString(workspace.resolve("evidence.json"))).getAsJsonObject();
+        assertTrue(evidence.get("test_output_before").getAsString().contains(BEFORE), "The PR shows the upgrade failure");
+        assertTrue(evidence.get("test_output_after").getAsString().contains(AFTER));
     }
 
     @Test void exhaustedRepairsBlockWithoutRetesting() throws Exception {
-        var decision = run(true, false, false);
+        var decision = run(true, false, 1);
         assertBlocked(decision);
         assertTrue(decision.actions().contains("llm_repair"));
         assertEquals(List.of("test", "repair"), calls());
     }
 
     @Test void unavailableLlmBlocksWithoutRequestingRepair() throws Exception {
-        var decision = run(false, false, false);
+        var decision = run(false, false, 1);
         assertBlocked(decision);
         assertFalse(decision.actions().contains("llm_repair"));
         assertEquals(List.of("test"), calls());
@@ -115,7 +127,7 @@ class LlmRepairFlowTest {
         var policy = Engine.parseRecovering(Files.readString(Path.of("core/deployment.guard")));
         Path store = workspace.toRealPath();
         var baseline = observation(store, BASE, List.of(new Finding(BASE, ADVISORY)), "baseline");
-        Files.createFile(store.resolve("patched"));
+        Files.writeString(store.resolve("patched"), "1");
         if (!healthy) Files.createFile(store.resolve("fail-health"));
         AdvisorySource scanner = request -> observation(request.project(), FIX, List.of(), null);
         RemediationTool updater = new RemediationTool() {
@@ -127,7 +139,7 @@ class LlmRepairFlowTest {
                 return Optional.of(new TrialRelease(store, false, false, result));
             }
         };
-        return new CommandContext(baseline, policy, scanner, updater, false, hook(true)).execute(true);
+        return new CommandContext(baseline, policy, scanner, updater, false, hook(1)).execute(true);
     }
 
     private void assertReviewBlocked(Decision decision, String diagnostic) {
@@ -150,7 +162,11 @@ class LlmRepairFlowTest {
         return Files.readAllLines(workspace.resolve("calls"));
     }
 
-    private Decision run(boolean available, boolean proposal, boolean passes) throws Exception {
+    private List<String> outputs() throws IOException {
+        return Files.readAllLines(workspace.resolve("outputs"));
+    }
+
+    private Decision run(boolean available, boolean proposal, int passingTry) throws Exception {
         var policy = Engine.parseRecovering(Files.readString(Path.of("core/deployment.guard")));
         Path store = workspace.toRealPath();
         var baseline = observation(store, BASE, List.of(new Finding(BASE, ADVISORY)), "baseline");
@@ -159,7 +175,7 @@ class LlmRepairFlowTest {
             assertEquals(Set.of(BASE), approved);
             return new TrialRelease(store, available, proposal);
         };
-        return new CommandContext(baseline, policy, scanner, updater, false, hook(passes)).execute(true);
+        return new CommandContext(baseline, policy, scanner, updater, false, hook(passingTry)).execute(true);
     }
 
     private static ScanEvent observation(Path project, Dependency dependency, List<Finding> findings, String release) {
@@ -168,7 +184,7 @@ class LlmRepairFlowTest {
             new DependencyGraph(Map.of(), Map.of(), List.of()), true, List.of(), release, null);
     }
 
-    private DeployHook hook(boolean passes) throws IOException {
+    private DeployHook hook(int passingTry) throws IOException {
         Path script = workspace.resolve("hook.sh");
         Files.writeString(script, """
             set -eu
@@ -179,10 +195,11 @@ class LlmRepairFlowTest {
                   echo 'initial test failure'
                   exit 1
                 fi
-                if [ "$2" = true ]; then
+                attempt=$(cat "$GUARDPOLICY_RELEASE_STORE/patched")
+                if [ "$attempt" -ge "$2" ]; then
                   echo 'patched tests passed'
                 else
-                  echo 'patched tests failed'
+                  echo "patched tests failed $attempt"
                   exit 1
                 fi
                 ;;
@@ -205,7 +222,7 @@ class LlmRepairFlowTest {
             """);
         var config = new LinkedHashMap<String, Object>();
         for (String step : List.of("test", "build", "start", "preflight", "activate", "health", "rollback", "source_fix")) {
-            config.put(step, Map.of("command", List.of("/bin/sh", script.toString(), step, String.valueOf(passes)),
+            config.put(step, Map.of("command", List.of("/bin/sh", script.toString(), step, String.valueOf(passingTry)),
                 "timeoutSeconds", 5));
         }
         Path file = workspace.resolve("hook.json");
@@ -226,12 +243,19 @@ class LlmRepairFlowTest {
         @Override public boolean majorUpgrade() { return true; }
         @Override public boolean llmAvailable() { return available; }
         @Override public Optional<LlmPatch> llmRepair(String testOutput) throws IOException {
-            assertTrue(testOutput.contains(BEFORE), testOutput);
+            Files.writeString(store.resolve("outputs"), testOutput.strip() + "\n",
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             Files.writeString(store.resolve("calls"), "repair\n", StandardOpenOption.APPEND);
             if (!proposal) return Optional.empty();
-            Files.createFile(store.resolve("patched"));
+            Path patched = store.resolve("patched");
+            int attempt = Files.exists(patched) ? Integer.parseInt(Files.readString(patched)) + 1 : 1;
+            Files.writeString(patched, String.valueOf(attempt));
             return Optional.of(new LlmPatch(BASE.name(), BASE.version(), FIX.version(),
                 "fixture-model", Map.of("server.cjs", REPLACEMENT), false, testOutput));
+        }
+
+        @Override public void llmResult(boolean testsPassed) throws IOException {
+            Files.writeString(store.resolve("outputs"), "result " + testsPassed + "\n", StandardOpenOption.APPEND);
         }
 
         @Override public String candidateName() { return "candidate"; }

@@ -19,20 +19,26 @@ public final class Engine {
     private static final Map<String, Kind> SCHEMA = Map.ofEntries(
         Map.entry("cve", Kind.TEXT), Map.entry("package", Kind.TEXT),
         Map.entry("cvss", Kind.NUMBER), Map.entry("epss", Kind.NUMBER),
+        Map.entry("cvss_known", Kind.BOOLEAN), Map.entry("epss_known", Kind.BOOLEAN),
         Map.entry("affected", Kind.BOOLEAN), Map.entry("kev", Kind.BOOLEAN),
         Map.entry("exploit", Kind.BOOLEAN), Map.entry("exposed", Kind.BOOLEAN),
         Map.entry("patch_available", Kind.BOOLEAN), Map.entry("tests_passed", Kind.BOOLEAN),
         Map.entry("health_ok", Kind.BOOLEAN), Map.entry("patch_verified", Kind.BOOLEAN),
         Map.entry("scan_ok", Kind.BOOLEAN), Map.entry("candidate_deployed", Kind.BOOLEAN),
         Map.entry("source_review", Kind.BOOLEAN), Map.entry("source_score", Kind.NUMBER),
-        Map.entry("source_corroborated", Kind.NUMBER),
+        Map.entry("source_corroborated", Kind.NUMBER), Map.entry("source_checker_findings", Kind.NUMBER),
         Map.entry("major_upgrade", Kind.BOOLEAN), Map.entry("llm_available", Kind.BOOLEAN),
         Map.entry("llm_patch", Kind.BOOLEAN), Map.entry("llm_patch_verified", Kind.BOOLEAN),
         Map.entry("llm_patch_approved", Kind.BOOLEAN));
-    private static final Map<String, Object> EVENT_DEFAULTS = Map.of(
-        "source_review", false, "source_score", 0.0, "source_corroborated", 0.0,
-        "major_upgrade", false, "llm_available", false, "llm_patch", false, "llm_patch_verified", false,
-        "llm_patch_approved", false);
+    /** Values for fields added after the first release, so earlier telemetry keeps its meaning. */
+    private static final Map<String, Object> EVENT_DEFAULTS = Map.ofEntries(
+        Map.entry("cvss_known", true), Map.entry("epss_known", true),
+        Map.entry("source_review", false), Map.entry("source_score", 0.0),
+        Map.entry("source_corroborated", 0.0), Map.entry("source_checker_findings", 0.0),
+        Map.entry("major_upgrade", false), Map.entry("llm_available", false),
+        Map.entry("llm_patch", false), Map.entry("llm_patch_verified", false),
+        Map.entry("llm_patch_approved", false));
+    private static final Set<String> COUNTS = Set.of("source_corroborated", "source_checker_findings");
 
     private static boolean validCount(double count) {
         return count >= 0 && count <= Integer.MAX_VALUE && count == Math.rint(count);
@@ -71,7 +77,7 @@ public final class Engine {
                 && (double)v.get("cvss") >= 0 && (double)v.get("cvss") <= 10
                 && (double)v.get("epss") >= 0 && (double)v.get("epss") <= 1
                 && (double)v.get("source_score") >= 0 && (double)v.get("source_score") <= 1
-                && validCount((double)v.get("source_corroborated"));
+                && COUNTS.stream().allMatch(field -> validCount((double)v.get(field)));
         }
         /**
          * Returns the telemetry values.
@@ -438,7 +444,7 @@ public final class Engine {
             if (actual == Kind.NUMBER) {
                 double number = (double)value;
                 double max = field.equals("cvss") ? 10 : 1;
-                boolean valid = field.equals("source_corroborated") ? validCount(number)
+                boolean valid = COUNTS.contains(field) ? validCount(number)
                     : Double.isFinite(number) && number >= 0 && number <= max;
                 if (!valid)
                     throw new IllegalArgumentException("Score literal out of range for " + field);
