@@ -19,6 +19,7 @@ public final class Engine {
     private static final Map<String, Kind> SCHEMA = Map.ofEntries(
         Map.entry("cve", Kind.TEXT), Map.entry("package", Kind.TEXT),
         Map.entry("cvss", Kind.NUMBER), Map.entry("epss", Kind.NUMBER),
+        Map.entry("cvss_known", Kind.BOOLEAN), Map.entry("epss_known", Kind.BOOLEAN),
         Map.entry("affected", Kind.BOOLEAN), Map.entry("kev", Kind.BOOLEAN),
         Map.entry("exploit", Kind.BOOLEAN), Map.entry("exposed", Kind.BOOLEAN),
         Map.entry("patch_available", Kind.BOOLEAN), Map.entry("tests_passed", Kind.BOOLEAN),
@@ -29,8 +30,9 @@ public final class Engine {
         Map.entry("major_upgrade", Kind.BOOLEAN), Map.entry("llm_available", Kind.BOOLEAN),
         Map.entry("llm_patch", Kind.BOOLEAN), Map.entry("llm_patch_verified", Kind.BOOLEAN),
         Map.entry("llm_patch_approved", Kind.BOOLEAN));
+    /** Values for fields added after the first release, so earlier telemetry keeps its meaning. */
     private static final Map<String, Object> EVENT_DEFAULTS = Map.of(
-        "source_review", false, "source_score", 0.0, "source_corroborated", 0.0,
+        "cvss_known", true, "epss_known", true, "source_review", false, "source_score", 0.0, "source_corroborated", 0.0,
         "major_upgrade", false, "llm_available", false, "llm_patch", false, "llm_patch_verified", false,
         "llm_patch_approved", false);
 

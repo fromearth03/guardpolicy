@@ -578,15 +578,19 @@ final class CommandContext {
                                    boolean verified, boolean deployed) {
         Advisory advisory = finding == null ? null : finding.advisory();
         String id = advisory == null ? "SCAN" : advisory.cve() == null ? advisory.id() : advisory.cve();
+        // The release candidate is judged by its checks and has no advisory scores.
+        boolean scored = finding != null && !finding.dependency().ecosystem().equals("release");
         var source = event.sourceReview();
         var evaluation = policy.policy().evaluate(new Engine.Event(Map.ofEntries(
             Map.entry("cve", id), Map.entry("package", finding == null ? "project" : finding.dependency().name()),
             Map.entry("affected", finding != null),
             Map.entry("cvss", advisory == null || advisory.cvss() == null ? 0.0 : advisory.cvss()),
             Map.entry("epss", advisory == null || advisory.epss() == null ? 0.0 : advisory.epss()),
+            Map.entry("cvss_known", !scored || advisory.cvss() != null),
+            Map.entry("epss_known", !scored || advisory.epss() != null),
             Map.entry("kev", advisory != null && Boolean.TRUE.equals(advisory.kev())),
             Map.entry("exploit", advisory != null && Boolean.TRUE.equals(advisory.publicExploit())),
-            Map.entry("exposed", exposed && finding != null && !finding.dependency().ecosystem().equals("release")),
+            Map.entry("exposed", exposed && scored),
             Map.entry("patch_available", advisory != null && !advisory.fixedVersions().isEmpty()),
             Map.entry("scan_ok", scanOk), Map.entry("tests_passed", tests), Map.entry("health_ok", health),
             Map.entry("patch_verified", verified), Map.entry("candidate_deployed", deployed),
