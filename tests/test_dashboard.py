@@ -70,11 +70,23 @@ class DashboardEvidenceTest(unittest.TestCase):
             first.write_text('[{"project": "first", "source": "SCHEDULE"}]')
             os.utime(first, (0, 0))
             second.write_text('[]')
-            self.assertEqual(agent_events(data, None), [])
+            self.assertEqual(agent_events(data, None), [{'project': 'first', 'source': 'SCHEDULE'}])
             self.assertEqual(agent_events(data, first), [{'project': 'first', 'source': 'SCHEDULE'}])
             second.write_text('{"events": []}')
             with self.assertRaises(ValueError):
                 agent_events(data, None)
+
+    def test_decision_history_spans_agent_restarts_up_to_the_limit(self):
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            for index in range(3):
+                path = data / f'agent-events-{index}.json'
+                path.write_text(json.dumps([{'project': f'{index}-{row}'} for row in range(2)]))
+                os.utime(path, (index, index))
+            self.assertEqual(['0-0', '0-1', '1-0', '1-1', '2-0', '2-1'],
+                             [event['project'] for event in agent_events(data, None)])
+            with patch('agent.dashboard.MAX_EVENTS', 3):
+                self.assertEqual(['1-1', '2-0', '2-1'], [event['project'] for event in agent_events(data, None)])
 
     def test_source_review_supports_attachments_and_only_reads_source_inside_the_root(self):
         with TemporaryDirectory() as directory:
