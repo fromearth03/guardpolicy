@@ -44,6 +44,10 @@ def _exact(value):
     return isinstance(value, str) and bool(re.fullmatch(r'[0-9][A-Za-z0-9.+_!:-]*', value))
 
 
+def _pypi(name):
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
 def _npm(path, emit, warn):
     data = json.loads(_text(path))
     if isinstance(data.get('packages'), dict):
@@ -79,40 +83,99 @@ def _python(path, emit, warn):
                 else:
                     warn(f'{name}: non-version Python dependency was not resolved')
     elif path.suffix == '.lock':
+        # These lockfiles list the packages of every platform and optional group.
         for item in tomllib.loads(text).get('package', []):
-            if item.get('name') and item.get('version'):
-                emit('PyPI', item['name'], item['version'], None)
-        warn('Lockfile includes optional/platform packages; applicability requires environment context')
-    else:
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.startswith('#'):
+            source = item.get('source', {})
+            # Poetry names the kind in "type", and uv uses it as the first key.
+            kind = source.get('type') or next(iter(source), 'registry')
+            if kind in ('virtual', 'editable'):
+                continue  # The project's own code. Its dependencies have their own entries.
+            if kind not in ('registry', 'legacy', 'pypi'):
+                warn(f'{item["name"]}: installed from Git, a URL or a path, so its version cannot be looked up')
                 continue
-            match = re.match(r'^([A-Za-z0-9_.-]+)(?:\[[^]]+\])?==([^;\s]+)', line)
-            if match and _exact(match[2]):
-                emit('PyPI', match[1], match[2], None)
-                if ';' in line:
-                    warn(f'{match[1]}: environment marker requires target-specific evaluation')
-            elif not line.startswith(('--hash', '\\')):
-                warn(f'Unresolved requirements entry: {line[:100]}')
-        warn('Requirements inventory covers listed pinned packages only; use pip freeze or an SBOM for the installed closure')
+            emit('PyPI', item['name'], item.get('version'), None)
+    else:
+        _requirements(text, emit, warn)
+
+
+# These pip options choose a package index or format and add no packages.
+PIP_OPTIONS = re.compile(r'(?:-i|-f|-c|--(?:constraint|index-url|extra-index-url|no-index|find-links|trusted-host|only-binary'
+                         r'|no-binary|prefer-binary|require-hashes|pre|use-feature))(?:[ =]|$)')
+
+
+def _requirements(text, emit, warn):
+    listed, hashed = [], True
+    for line in re.sub(r'(?m)\\\r?$\n', ' ', re.sub(r'(?m)^[ \t]*#.*$', '', text)).splitlines():
+        line = line.strip()
+        if not line or PIP_OPTIONS.match(line):
+            continue
+        match = re.match(r'^([A-Za-z0-9_.-]+)\s*(?:\[[^]]+\])?\s*==\s*([^;\s]+)', line)
+        if match and _exact(match[2]):
+            emit('PyPI', match[1], match[2], None)
+            listed.append((_pypi(match[1]), match[2]))
+            hashed = hashed and '--hash=' in line
+        else:
+            warn(f'Unresolved requirements entry: {line[:100]}')
+    if not hashed:
+        # With hashes on every line pip refuses to install a package that is not listed.
+        warn('Packages needed by the listed packages may be missing. Create this file with '
+             'pip-compile --generate-hashes, or add a CycloneDX bom.json', covers=('PyPI', listed))
 
 
 def _go(path, emit, warn):
-    in_block = False
+    block, version, required, replaced = '', (0, 0), [], {}
     for line in _text(path).splitlines():
-        line = line.strip()
-        if line.startswith('replace '):
-            warn('Go replace directive present; use a resolved SBOM for replaced modules')
-        if line == 'require (':
-            in_block = True
+        line, _, comment = line.partition('//')
+        words = [word.strip('"`') for word in line.split()]
+        if not words:
             continue
-        if line == ')':
-            in_block = False
-        match = re.match(r'^(?:require\s+)?(\S+)\s+v(\S+)', line) if in_block or line.startswith('require ') else None
-        if match:
-            emit('Go', match[1], match[2], '// indirect' not in line)
-    warn('go.mod lists declared module versions; vendor/replacement accuracy needs a resolved build-list SBOM')
+        if words == [')']:
+            block = ''
+            continue
+        if len(words) == 2 and words[1] == '(':
+            block = words[0]
+            continue
+        if not block:
+            directive, *words = words
+        else:
+            directive = block
+        if directive == 'go' and (match := re.fullmatch(r'(\d+)\.(\d+)\S*', ' '.join(words))):
+            version = int(match[1]), int(match[2])
+        elif directive == 'require':
+            if len(words) != 2 or not words[1].startswith('v'):
+                warn(f'Unreadable go.mod line: {line.strip()[:100]}')
+                continue
+            required.append((words[0], words[1], 'indirect' not in comment))
+        elif directive == 'replace':
+            if '=>' not in words:
+                warn(f'Unreadable go.mod line: {line.strip()[:100]}')
+                continue
+            middle = words.index('=>')
+            replaced[tuple(words[:middle])] = words[middle + 1:]
+    listed = []
+    for name, selected, direct in required:
+        target = replaced.get((name, selected), replaced.get((name,)))
+        if target is None or len(target) == 2 and target[0] == name:
+            selected = target[1] if target else selected
+            emit('Go', name, selected.removeprefix('v'), direct)
+            listed.append((name, selected.removeprefix('v')))
+        else:
+            warn(f'{name} is replaced by {" ".join(target)}. Add a CycloneDX bom.json to scan the replacement',
+                 covers=('Go', []))
+    if version < (1, 17):
+        # From Go 1.17, go.mod lists every module that the build uses, and go build rejects a stale file.
+        warn('This file does not list indirect modules. Set go 1.17 or later and run go mod tidy, '
+             'or add a CycloneDX bom.json', covers=('Go', listed))
+
+
+def _go_workspace(path, emit, warn):
+    warn('A Go workspace can select newer versions than each go.mod. Add a CycloneDX bom.json',
+         covers=('Go', []))
+
+
+def _unsupported(path, emit, warn):
+    warn('This file format is not supported. Add a CycloneDX bom.json for this project',
+         covers=('Maven' if path.name.startswith('build.gradle') else 'npm', []))
 
 
 def _cargo(path, emit, warn):
@@ -135,6 +198,7 @@ def _maven(path, emit, warn):
         return c.text.strip() if c is not None and c.text else ''
     props = child(root, 'properties')
     variables = {p.tag.rsplit('}', 1)[-1]: p.text.strip() for p in props if p.text} if props is not None else {}
+    listed = []
     dependencies = child(root, 'dependencies')
     for dep in dependencies if dependencies is not None else []:
         group, artifact, version = value(dep, 'groupId'), value(dep, 'artifactId'), value(dep, 'version')
@@ -143,8 +207,13 @@ def _maven(path, emit, warn):
         if group and artifact and _exact(version):
             emit('Maven', f'{group}:{artifact}', version, True)
         else:
-            warn(f'{group}:{artifact}: managed/ranged Maven version was not resolved')
-    warn('pom.xml inventory covers explicit direct dependencies only; import CycloneDX for resolved transitive dependencies')
+            version = None
+            warn(f'{group}:{artifact}: this file does not give an exact version', covers=('Maven', []))
+        if value(dep, 'scope') != 'test':
+            # CycloneDX leaves test libraries out by default because they are not shipped.
+            listed.append((f'{group}:{artifact}', version))
+    warn('pom.xml lists direct dependencies only. Scan with --resolve-maven or add a CycloneDX bom.json',
+         covers=('Maven', listed))
 
 
 def _nuget(path, emit, warn):
@@ -190,7 +259,7 @@ def _purl_dependency(purl):
         if match[1] == 'maven':
             name = name.replace('/', ':', 1)
         elif match[1] == 'pypi':
-            name = re.sub(r'[-_.]+', '-', name).lower()
+            name = _pypi(name)
         return PURL_ECOSYSTEMS[match[1]], name, unquote(match[3])
     return None
 
@@ -214,16 +283,32 @@ def _sbom(path, emit, warn):
 
 ADAPTERS = {'package-lock.json': _npm, 'npm-shrinkwrap.json': _npm,
     'requirements.txt': _python, 'Pipfile.lock': _python, 'poetry.lock': _python,
-    'uv.lock': _python, 'go.mod': _go, 'Cargo.lock': _cargo, 'pom.xml': _maven,
+    'uv.lock': _python, 'go.mod': _go, 'go.work': _go_workspace, 'Cargo.lock': _cargo, 'pom.xml': _maven,
     'packages.lock.json': _nuget, 'composer.lock': _composer, 'Gemfile.lock': _ruby,
     'bom.json': _sbom, 'sbom.json': _sbom}
+ADAPTERS |= dict.fromkeys(('yarn.lock', 'pnpm-lock.yaml', 'build.gradle', 'build.gradle.kts'), _unsupported)
+
+
+def _covered(relative, covers, dependencies, warnings):
+    """Report whether the nearest SBOM lists the packages that an incomplete manifest names."""
+    ecosystem, expected = covers
+    for folder in Path(relative).parents:
+        for name in ('bom.json', 'sbom.json'):
+            sbom = str(folder / name)
+            listed = {(dep.name, dep.version) for dep in dependencies
+                      if dep.manifest == sbom and dep.ecosystem == ecosystem}
+            if listed and not any(text.startswith(sbom + ': ') for text in warnings):
+                names = {package for package, _ in listed}
+                return all((package, version) in listed if version else package in names
+                           for package, version in expected)
+    return False
 
 
 def collect(root: Path) -> Inventory:
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError('Project path must be a directory')
-    dependencies, manifests, warnings = set(), [], []
+    dependencies, manifests, warnings, gaps = set(), [], [], []
     import os
     for current, directories, files in os.walk(root, followlinks=False):
         directories[:] = [n for n in sorted(directories) if n not in IGNORED
@@ -242,12 +327,19 @@ def collect(root: Path) -> Inventory:
                     warnings.append(f'{relative}: unresolved version for {package}')
                     return
                 if ecosystem == 'PyPI':
-                    package = re.sub(r'[-_.]+', '-', package).lower()
+                    package = _pypi(package)
                 dependencies.add(Dependency(ecosystem, package, version, relative, direct))
+            def warn(message, covers=None):
+                # A gap with covers is closed when an SBOM lists those packages.
+                if covers is None:
+                    warnings.append(f'{relative}: {message}')
+                else:
+                    gaps.append((relative, f'{relative}: {message}', covers))
             try:
-                ADAPTERS[name](path, emit, lambda message: warnings.append(f'{relative}: {message}'))
+                ADAPTERS[name](path, emit, warn)
             except (ValueError, KeyError, TypeError, OSError, ET.ParseError) as error:
                 warnings.append(f'{relative}: inventory error: {error}')
+    warnings += [text for relative, text, covers in gaps if not _covered(relative, covers, dependencies, warnings)]
     if not manifests:
         warnings.append('No supported lockfile, pinned manifest or CycloneDX inventory was found')
     return Inventory(tuple(sorted(dependencies, key=lambda d: (d.ecosystem,d.name,d.version,d.manifest))),
