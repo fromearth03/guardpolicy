@@ -134,3 +134,66 @@
   `GeminiRepairTest.test_daily_cap_counts_failed_attempts_and_survives_restart`,
   `GeminiRepairTest.test_all_failures_start_persistent_cooldown_and_retry_after_expiry`
   and `LlmSessionTest.test_release_ready_includes_cooldown_attempt_when_repair_is_unavailable`.
+
+## A crashed worker left the agent running without scans
+
+- Symptom. An unexpected error ended a project worker. The process stayed up, Docker did not
+  restart it, and the dashboard kept the last clean result.
+- Reproduction. Run the agent with `-Xmx48m` on a large inventory. The worker died with
+  `OutOfMemoryError` and the next scheduled scans were skipped without a message.
+- Root cause and fix. The executor swallowed the error. The worker now records a final
+  decision, marks the project as failed and completes a shared failure signal. `AgentMain`
+  then closes the agent and exits with status 70, so Docker starts it again.
+- Regression. `WorkerCrashTest`.
+
+## Every Go project was incomplete
+
+- Symptom. A scan of any `go.mod` reported incomplete coverage, so rule 10 blocked it.
+- Root cause and fix. The adapter added a warning for every file. Since Go 1.17 the file lists
+  all modules that the build needs. The adapter now warns only for older files and for
+  replacements that it cannot follow. Python lockfiles and hashed requirements had the same
+  problem and the same fix.
+- Regression. `InventoryCoverage` in `tests/test_inventory.py`.
+
+## Exploit facts were never true
+
+- Symptom. Rules 02 and 03 could not match, because `kev` and `exploit` had no data source.
+- Root cause and fix. `agent/exploits.py` now reads CISA KEV and Exploit-DB. A failed
+  download gives unknown, never false.
+- Regression. `tests/test_exploits.py`.
+
+## A missing score counted as a low score
+
+- Symptom. An advisory without a CVSS or EPSS score passed the risk rules as if it had
+  scored zero.
+- Root cause and fix. The event had no way to say unknown. `cvss_known` and `epss_known` now
+  carry that fact, and rules 17 and 18 ask for manual review.
+- Regression. `ControllerTests.test_unknown_scores_go_to_a_human_and_measured_zero_does_not`.
+
+## A failed Gemini answer was reused
+
+- Symptom. The cache kept an answer before its tests ran. If the tests failed, each later
+  scan used the same wrong answer.
+- Root cause and fix. An answer is now cached only after its tests pass. A failed answer goes
+  back to the model with the new test output, up to three tries, and then starts the
+  cool-down.
+- Regression. `LlmSessionTest` in `tests/test_llm_session.py` and `LlmRepairFlowTest`.
+
+## One package without a fix stopped every update
+
+- Symptom. If one vulnerable package had no update, the agent updated nothing.
+- Root cause and fix. Planning raised an error for the whole list, and promotion required zero
+  remaining advisories. Each package is now planned on its own. A candidate is promoted if it
+  has fewer advisories and no new one, and rule 20 asks for manual review of what is left.
+- Regression. `SandboxUpdateTests.test_one_package_without_a_fix_does_not_stop_the_others`,
+  `ReleaseFlowTest.partialFixIsPromotedWithAReviewRequestForWhatIsLeft` and
+  `ReleaseFlowTest.candidateWithANewAdvisoryIsBlockedEvenWhenItHasFewer`.
+
+## Maven hid a library that it could not read
+
+- Symptom. During development of `--resolve-maven`, a project with a library that does not
+  exist was reported as complete.
+- Root cause and fix. Maven exits with status 0 and only logs `The POM for ... is missing`.
+  The libraries below that package are then unknown. The scan now reads this message and
+  stays incomplete.
+- Regression. `MavenTest.test_failures_keep_the_scan_incomplete_and_give_the_reason`.

@@ -56,8 +56,8 @@ are set. The public dashboard remains available in read-only mode.
 Create your own OAuth app in GitHub under **Settings → Developer settings → OAuth Apps
 → New OAuth App**. Use your dashboard's URL as the **Homepage URL**. Use the same URL followed by
 `/admin/api/auth/callback` as the **Authorization callback URL**. For example, the
-demo homepage is `https://guardpolicy.stellar-trace.tech` and its callback is
-`https://guardpolicy.stellar-trace.tech/admin/api/auth/callback`.
+demo homepage is `https://sgra.stellar-trace.tech` and its callback is
+`https://sgra.stellar-trace.tech/admin/api/auth/callback`.
 
 In the deployment `.env`, set `GP_PUBLIC_URL` to your dashboard's URL,
 `GP_GITHUB_OAUTH_CLIENT_ID` to the app's client ID, and `GP_ADMIN_REPO` to your

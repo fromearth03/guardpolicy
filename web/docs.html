@@ -52,8 +52,8 @@
         <ol class="flow">
           <li>Scan</li><li>Policy</li><li>Sandbox</li><li>Tests</li><li>Pull request</li><li>Blue/green deployment</li><li>Rollback if needed</li>
         </ol>
-        <p>The scan builds an inventory and checks advisory matches. Policy can stage an available fix in an isolated candidate. The agent tests the candidate and rescans it to verify coverage and advisory clearance. A verified ordinary fix is eligible for deployment and source publishing. The blue/green switch checks candidate health before and after routing traffic, and restores the previous route if activation fails.</p>
-        <p>When tests fail after a dependency upgrade, policy can request an LLM repair. The proposed change is limited to allowed files in the staged copy. A passing retest and a complete, clean rescan can open a pull request marked for human review. The active release stays in place until the review merges the recorded patch head. The agent then retests and rescans the same candidate before deployment.</p>
+        <p>The scan builds an inventory and checks advisory matches. Policy can stage an available fix in an isolated candidate. The agent tests the candidate and rescans it. The candidate must cover the same packages, have fewer advisories and add none. Packages that cannot be updated are listed with a reason and do not stop the other fixes. A verified ordinary fix is eligible for deployment and source publishing. The blue/green switch checks candidate health before and after routing traffic, and restores the previous route if activation fails.</p>
+        <p>When tests fail after a dependency upgrade, policy can request an LLM repair. The proposed change is limited to allowed files in the staged copy. If the tests still fail, the agent tries again with the new test output, up to three times. A passing retest and a verified rescan can open a pull request marked for human review. The active release stays in place until the review merges the recorded patch head. The agent then retests and rescans the same candidate before deployment.</p>
       </section>
 
       <section class="panel" id="dashboard-pages">
@@ -67,7 +67,7 @@
 
       <section class="panel" id="findings">
         <h2>Advisory Findings</h2>
-        <p>Search advisories or filter by ecosystem and severity. Sort a column to prioritize the results and expand a row for fixed versions, matching rules and actions. An empty table means there are no matching records for the current scan or filters.</p>
+        <p>Search advisories or filter by ecosystem and severity. Sort a column to prioritize the results and expand a row for fixed versions, known attacks, public exploits, matching rules and actions. An empty table means there are no matching records for the current scan or filters.</p>
         <figure class="screenshot-figure" data-shot="findings">
           <div class="screenshot"><img src="/assets/docs/findings.jpg" width="1440" height="900" alt="Advisory Findings filters and the empty state for a clean scan" loading="lazy"></div>
           <figcaption><ol></ol></figcaption>
@@ -125,6 +125,8 @@
           <dd>Alert at a model score of 0.5 or higher. Require urgent review at the same score when a static analyzer corroborates the finding.</dd>
           <dt>Rules 13 to 16 · LLM repair</dt>
           <dd>Request repair when a staged fix fails tests and a model is available. Submit a verified patch for human review. Block and request manual review after a failed repair. Deploy an approved, verified patch when tests, health and scan checks pass.</dd>
+          <dt>Rules 17 to 20 · Missing or leftover evidence</dt>
+          <dd>Request manual review when an advisory has no severity score or no EPSS score, when only a static analyzer reports a problem in C/C++ code, and when a verified update still leaves advisories open.</dd>
         </dl>
       </section>
 

@@ -644,7 +644,7 @@ sequenceDiagram
   CC->>PY: Request repair with failing output
   PY->>GEM: Upgrade, test output, release notes and app source
   GEM-->>PY: Proposal or failed attempt
-  PY->>PY: Record each attempt and persist cool-down after all fail
+  PY->>PY: Record each attempt and persist cool-down after all fail (up to 3 tries with the new test output)
   PY->>PY: Validate paths and sizes, mark review-only, apply replacements
   PY-->>CC: Proposal or empty result with attempt evidence
   opt Patch applied

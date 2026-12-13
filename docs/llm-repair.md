@@ -3,6 +3,7 @@
 GuardPolicy stages published dependency upgrades in the live npm sandbox. The planner
 checks same-major releases first. If none of those candidates clears OSV, it checks
 published newer majors and marks a verified selection with `major_upgrade: true`.
+If no version is fully clean, it takes the one that removes the most advisories and adds none.
 The standalone local updater retains same-major planning by default.
 
 ## Repair and review
@@ -15,8 +16,10 @@ The standalone local updater retains same-major planning by default.
    notes with version tags in the upgrade interval. Notes are optional and appear
    in a delimited, untrusted section capped at 12 KiB.
 3. Python validates the JSON proposal and writes the replacements inside the staged
-   candidate. Java reruns the same isolated test hook. A passing retest and a
-   complete, clean candidate inventory are required to publish.
+   candidate. Java reruns the same isolated test hook. If the tests still fail, the
+   agent restores the original source and asks again with the new test output and the
+   rejected answer, up to three times. A passing retest, a complete candidate inventory,
+   fewer advisories and no new advisory are required to publish.
 4. A verified proposal opens an **LLM patch, needs review** PR with the dependency
    and source diff, model attempts, test output from both runs, and cleared advisories.
    The baseline stays active. A failed or unavailable repair for a breaking
@@ -30,7 +33,7 @@ The standalone local updater retains same-major planning by default.
    blue/green preflight. Rule 16 permits activation after those checks pass. The
    proxy health check commits the release or restores the previous route.
 
-The production bridge proposes one repair for a staged npm update, prioritizing
+The production bridge repairs one package of a staged npm update, prioritizing
 the first major npm change when the plan contains multiple changes. JavaScript and
 TypeScript files already present in the staged application are eligible. The
 request includes up to 64 KiB of their UTF-8 contents. The model can replace one to
@@ -43,7 +46,7 @@ Dockerfiles, deployment files, absolute paths, and paths containing `..` are rej
 | Rule | Condition | Actions |
 |---|---|---|
 | 07 | Ordinary patch with passing tests, health, verification and scan | `deploy_patch`, `open_fix_pr` |
-| 13 | Affected dependency with a staged fix, failed tests, an available client, and no repair attempt | `llm_repair` |
+| 13 | Affected dependency with a staged fix, failed tests, an available client, and no verified repair | `llm_repair` |
 | 14 | Verified LLM patch awaiting approval | `open_fix_pr`, `manual_review` |
 | 15 | Failed LLM patch | `block_deployment`, `manual_review` |
 | 16 | Approved and verified LLM patch with passing tests, health and scan | `deploy_patch` |
@@ -76,19 +79,20 @@ preview deployments off the `guardpolicy/llm-*` branches before human merge.
 | `GP_GEMINI_KEY_FILE` | `/run/secrets/gemini-api-key`. An absent or empty file disables repair. The key goes only in the `x-goog-api-key` request header. |
 | `GP_LLM_MODELS` | `gemini-2.5-flash,gemini-3-flash-preview,gemini-3.8-flash`. Failed requests or invalid proposals advance to the next model within the budget. |
 | `GP_LLM_TIMEOUT` | 120 seconds per request. Thinking models can take over 90 seconds on the repair prompt. Java allows the configured model request budget, release-note lookups and test time. |
-| `GP_LLM_COOLDOWN_MINUTES` | 30 minutes after attempts yield no valid proposal. The release store persists the expiry and reports `llm_available=false` during the cool-down. Set to 0 to disable it. |
+| `GP_LLM_COOLDOWN_MINUTES` | 30 minutes after attempts yield no proposal that passes the tests. The release store persists the expiry and reports `llm_available=false` during the cool-down. Set to 0 to disable it. |
 | `GP_LLM_DAILY_CAP` | 20 HTTP attempts per UTC day, including failed and fallback attempts. |
 | `GP_GEMINI_BASE_URL` | Gemini HTTPS API origin. Local tests override it with a loopback fake. |
 
 The release store keeps the attempt counter, cool-down, proposal cache and
 published PR receipts under `llm-repair/`. The cache uses SHA-256 of the package,
-versions, test output and source files. Cache hits reuse the proposal and its
-attempt evidence across restarts and after the daily cap is reached, once any
+versions, test output and source files. Only a proposal whose tests passed is reused.
+Cache hits reuse the proposal and its attempt evidence across restarts and after the daily cap is reached, once any
 cool-down expires. The client validates cached proposals again before staging.
 
 The decision log, **Remediation** page and review PR show each model's outcome
 and elapsed seconds. Outcomes include `ok`, `timeout`, the HTTP status,
-`network_error`, `invalid_json` and `rejected_patch` with a validation reason.
+`network_error`, `invalid_json`, `rejected_patch` with a validation reason, and
+`tests_failed` when the app tests rejected the answer.
 The attempt evidence contains bounded diagnostics. The request key and raw model
 response stay out of that evidence.
 

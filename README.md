@@ -2,7 +2,8 @@
 
 GuardPolicy checks dependency versions against public advisories and applies deployment
 policies from the SE-314 Assignment 2 DSL. It uses the dependency inventory, OSV advisories,
-and FIRST EPSS risk scores. The dashboard also accepts C/C++ source-review results.
+FIRST EPSS risk scores, the CISA list of exploited vulnerabilities (KEV) and the Exploit-DB
+list of public exploits. The dashboard also accepts C/C++ source-review results.
 
 ## Run locally
 
@@ -24,7 +25,8 @@ is five minutes. Override it with `--interval-seconds N`. Each run writes a new
 `--policy FILE` to select a policy. Rules with errors are skipped and their
 diagnostics appear in the log. Sandbox remediation waits for a valid policy.
 A one-shot run exits with status 1 for an incomplete scan, failed or blocked
-remediation, a rollback, or policy diagnostics.
+remediation, a rollback, or policy diagnostics. If a project worker crashes, the agent
+records it and exits with status 70, so that a service manager can restart it.
 
 Open http://127.0.0.1:8765 to view the Python scan report. For CI, use
 `python3 -m agent scan /path/to/project --gate`.
@@ -34,9 +36,11 @@ release pointer and the latest decision. With `--health-url http://127.0.0.1:808
 the configured local app and shows its latest HTTP status, response time, and check time.
 The release decision and its recorded checks are shown separately from the live probe.
 The report lists affected versions, known fixes, EPSS scores, matched rules and coverage
-notices. Missing optional risk data stays unknown in the report. The assignment rules
-take zero or false for unavailable scores and flags. The scan gate blocks findings
-and incomplete scans regardless of their score.
+notices. Missing risk data stays unknown in the report. A missing CVSS or EPSS score asks
+for manual review. An advisory that has only a CVSS v4 score counts as unknown, because
+GuardPolicy calculates CVSS v3 scores only. The scan gate blocks findings and incomplete
+scans regardless of their score. Add `--exposed` if the project serves the internet. Then
+a public exploit also triggers isolation.
 
 The public dashboard also links to `/admin`. GitHub users with write access to the
 configured repository can change agent settings, rotate credentials, validate deployment
@@ -46,18 +50,28 @@ See [Admin setup and local development](docs/admin.md).
 | Ecosystem | Inputs |
 |---|---|
 | npm | package-lock.json or npm-shrinkwrap.json |
-| Python | pinned requirements, Poetry, uv or Pipenv lockfile |
-| Go | go.mod |
+| Python | Poetry, uv or Pipenv lockfile, or requirements.txt |
+| Go | go.mod, go.work |
 | Rust | Cargo.lock |
-| Java | pom.xml |
+| Java | pom.xml with `--resolve-maven` |
 | .NET | packages.lock.json |
 | PHP | composer.lock |
 | Ruby | Gemfile.lock |
 
-Use a build-resolved CycloneDX JSON SBOM with package URLs for transitive dependencies,
-environment-specific packages, and dependencies whose versions are managed externally.
-Coverage notices fail the CI gate. A candidate rescan verifies the full staged inventory
-before promotion.
+A scan is complete only when the files list every package that the project uses, including
+the packages of packages. Otherwise the status is `incomplete`, the report names the file and
+the reason, and the CI gate fails. These inputs need one more step:
+
+- `requirements.txt` is complete when every line has a `--hash`. `pip-compile --generate-hashes`
+  writes such a file.
+- `go.mod` is complete for Go 1.17 and later. Run `go mod tidy` in older modules.
+- `pom.xml` names only direct libraries. `python3 -m agent scan PROJECT --resolve-maven` runs
+  Maven in a locked Docker container to list all of them. The container gets only the `pom.xml`
+  files. For the Java agent, set `GP_RESOLVE_MAVEN=1`.
+- Yarn, pnpm and Gradle files are reported as not supported.
+
+For any of these, a CycloneDX `bom.json` from your build tool in the same folder also
+completes the scan, if it lists the packages that the file names.
 For root-to-package paths in the Java log, include `metadata.component.bom-ref`,
 component `bom-ref` values, and explicit `dependencies` edges in the SBOM.
 
@@ -120,8 +134,14 @@ Maintenance shows the exact versions and advisory counts before and after the re
 | PHP | Direct requirements in `php/composer.json` |
 | Ruby | Explicit gem pins in `ruby/Gemfile` |
 
-Transitive versions are included in the rescan. A transitive advisory or unsupported
-declaration needs a compatible direct upgrade or manual review before promotion.
+Transitive versions are included in the rescan. The agent updates every package that it can
+and lists the others with a reason, such as a transitive package or one without a published
+fix. A partial update is promoted only if it has fewer advisories than the active release,
+adds none, and passes the same tests and health checks. It then asks for manual review of
+what is left.
+
+The release store keeps the active and previous releases, releases under review, and the
+newest five candidates. The agent deletes older candidates.
 
 Run `bash scripts/demo.sh` for the separate controller test that demonstrates a
 blocked candidate, an injected health failure followed by rollback, and successful
