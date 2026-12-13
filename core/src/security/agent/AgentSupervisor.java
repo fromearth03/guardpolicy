@@ -22,6 +22,7 @@ public final class AgentSupervisor implements AutoCloseable {
     private final DecisionLog log;
     private final ExecutorService executor;
     private final ScheduledExecutorService timer;
+    private final CompletableFuture<Void> failure = new CompletableFuture<>();
     private boolean closed;
     private boolean scheduled;
 
@@ -84,7 +85,7 @@ public final class AgentSupervisor implements AutoCloseable {
         log = new DecisionLog(logFile);
         Map<Path, ProjectAgentWorker> byProject = new LinkedHashMap<>();
         for (Path project : configured)
-            byProject.put(project, new ProjectAgentWorker(project, registry, log, policy, scanner, updater, exposed, hook));
+            byProject.put(project, new ProjectAgentWorker(project, registry, log, policy, scanner, updater, exposed, hook, failure));
         workers = Collections.unmodifiableMap(byProject);
         executor = Executors.newFixedThreadPool(workers.size(), Thread.ofPlatform().name("guardpolicy-project-", 1).factory());
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("guardpolicy-scheduler").factory());
@@ -130,6 +131,7 @@ public final class AgentSupervisor implements AutoCloseable {
                     scanNow(project).whenComplete((decision, error) -> outstanding.set(false));
                 } catch (RejectedExecutionException error) {
                     outstanding.set(false);
+                    System.err.println("GuardPolicy skipped a scheduled scan: " + error.getMessage());
                 }
             }
         }), initialDelay.getSeconds(), interval.getSeconds(), TimeUnit.SECONDS);
@@ -207,6 +209,13 @@ public final class AgentSupervisor implements AutoCloseable {
      * Postcondition: the log is unchanged.
      */
     public int completed() { return log.size(); }
+
+    /**
+     * Reports a crash that stopped the scans of any project.
+     * @return copy of a future that completes exceptionally with the Error that ended a worker
+     * Postcondition: completing the returned future has no effect on the supervisor.
+     */
+    public CompletableFuture<Void> failure() { return failure.copy(); }
 
     private ProjectAgentWorker worker(Path project) {
         if (closed) throw new RejectedExecutionException("Supervisor closed");
