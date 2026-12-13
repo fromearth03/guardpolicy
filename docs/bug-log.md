@@ -219,3 +219,12 @@
   and log cleanup never deletes a file that holds one.
 - Regression. `test_old_deployments_stay_visible_behind_many_routine_scans` and
   `DecisionLogTest.rotationKeepsANewestWindowAndAllEvidence`.
+
+## One dropped connection emptied the dashboard
+
+- Symptom. A first visit sometimes showed "Scan evidence is unavailable", although the server
+  had answered every request. It stayed that way until the next refresh.
+- Root cause and fix. A browser cancels all open requests when the network of the computer
+  changes. The page asked once and gave up. It now asks again after 0.5 and 2 seconds. An error
+  reply or a timeout is still reported at once.
+- Regression. `test_only_a_dropped_connection_is_tried_again`. It needs Node.js.
