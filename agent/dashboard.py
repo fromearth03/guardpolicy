@@ -17,6 +17,8 @@ from .review import SUPPORTED
 WEB = Path(__file__).resolve().parents[1] / 'web'
 # Decisions sent to the browser when the history spans several log files.
 MAX_EVENTS = 1000
+# Decisions that stay visible however old they are.
+DEPLOYMENTS = ('promoted', 'rolled_back')
 FAVICON = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
 <rect width="32" height="32" rx="8" fill="#1a373e"/>
 <path d="M16 5l8 4v7c0 7-8 11-8 11s-8-4-8-11V9l8-4zm-4 11 3 3 5-6"
@@ -173,26 +175,34 @@ def read_events(path):
 
 
 def agent_events(directory, configured_log):
-    """Return one configured log, or the latest decisions across rotated files and agent restarts."""
+    """Return one configured log, or the latest decisions and every older deployment from all logs."""
     if configured_log is not None:
         return read_events(configured_log)
-    history = None
+    recent, deployments = None, []
     for path in decision_logs(directory):
+        space = MAX_EVENTS - len(recent or [])
+        if not space and not _mentions(path, DEPLOYMENTS):
+            continue  # Most old logs hold only routine scans and need no parsing.
         events = read_events(path)
         if events is not None:
-            history = events + (history or [])
-        if history is not None and len(history) >= MAX_EVENTS:
-            return history[-MAX_EVENTS:]
-    return history
+            split = max(0, len(events) - space)
+            recent = events[split:] + (recent or [])
+            deployments = [event for event in events[:split] if event.get('status') in DEPLOYMENTS] + deployments
+    return None if recent is None else deployments + recent
+
+
+def _mentions(path, words):
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return False
+    return any(f'"{word}"'.encode() in data for word in words)
 
 
 def latest_source_review(directory, configured_log):
     for path in [configured_log] if configured_log else decision_logs(directory):
-        try:
-            if b'"sourceReview"' not in path.read_bytes():
-                continue  # Most logs hold only dependency scans and need no parsing.
-        except FileNotFoundError:
-            continue
+        if not _mentions(path, ['sourceReview']):
+            continue  # Most logs hold only dependency scans and need no parsing.
         for event in reversed(read_events(path) or []):
             evidence = event.get('sourceReview')
             if event.get('source') == 'SOURCE_REVIEW' and event.get('status') == 'reviewed' and evidence:

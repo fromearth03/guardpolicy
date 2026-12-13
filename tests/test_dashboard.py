@@ -90,6 +90,19 @@ class DashboardEvidenceTest(unittest.TestCase):
             with patch('agent.dashboard.MAX_EVENTS', 3):
                 self.assertEqual(['1-1', '2-0', '2-1'], [event['project'] for event in agent_events(data, None)])
 
+    def test_old_deployments_stay_visible_behind_many_routine_scans(self):
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            logs = [['promoted', 'clean'], ['clean', 'clean'], ['rolled_back', 'clean', 'clean'], ['clean', 'clean']]
+            for index, statuses in enumerate(logs):
+                path = data / f'agent-events-{index}.json'
+                path.write_text(json.dumps([{'project': f'{index}-{row}', 'status': status}
+                                            for row, status in enumerate(statuses)]))
+                os.utime(path, (index, index))
+            with patch('agent.dashboard.MAX_EVENTS', 3):
+                self.assertEqual(['0-0', '2-0', '2-2', '3-0', '3-1'],
+                                 [event['project'] for event in agent_events(data, None)])
+
     def test_source_review_supports_attachments_and_only_reads_source_inside_the_root(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)
