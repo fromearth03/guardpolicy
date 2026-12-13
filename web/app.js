@@ -1444,13 +1444,27 @@ const endpoints = {
 };
 const evidence = Object.fromEntries(Object.keys(endpoints).map(key => [key, {data: null, raw: undefined, failed: false}]));
 
+const RETRY_DELAYS = [500, 2000];
+
+/** Reads one endpoint. A dropped connection is tried again; an error reply or a timeout is not. */
+async function fetchEvidence(path) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(7000)});
+      if (!response.ok) throw new Error('Evidence request failed');
+      return await response.text();
+    } catch (error) {
+      if (!(error instanceof TypeError) || attempt === RETRY_DELAYS.length) throw error;
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS[attempt]));
+    }
+  }
+}
+
 async function loadEvidence(key, path) {
   const entry = evidence[key];
   const previousFailure = entry.failed;
   try {
-    const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(7000)});
-    if (!response.ok) throw new Error('Evidence request failed');
-    const raw = await response.text();
+    const raw = await fetchEvidence(path);
     if (raw !== entry.raw) {
       const data = JSON.parse(raw);
       if (data !== null && !validators[key](data)) throw new Error('Unexpected evidence format');
