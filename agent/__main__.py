@@ -9,9 +9,7 @@ import sys
 import subprocess
 import time
 
-from .controller import scan, check_candidate, write_report
 from .config import effective_settings, read_settings, secret_directory, secret_record, state_directory
-from .inventory import collect
 
 
 def cli():
@@ -94,6 +92,15 @@ def cli():
     if getattr(args, 'resolve_maven', False):
         os.environ['GP_RESOLVE_MAVEN'] = '1'
     try:
+        if args.command == 'dashboard':
+            # The dashboard container has little memory, so the scanner is not loaded here.
+            from .dashboard import serve
+            serve(args.report, args.port, args.release_report,
+                  release_store=args.release_store, health_url=args.health_url, alert_report=args.alert_report,
+                  admin_upstream=args.admin_upstream)
+            return 0
+        from .controller import check_candidate, scan, write_report
+        from .inventory import collect
         if args.command == 'review-scan':
             from .review import run_linevul
             return run_linevul(args.project, args.out, args.spans, args.top_k)
@@ -169,11 +176,6 @@ def cli():
                     webhook_upstream_port=args.webhook_upstream_port)
         elif args.command == 'scan-interval':
             print(effective_settings(args.state)['scan_interval_seconds'])
-        elif args.command == 'dashboard':
-            from .dashboard import serve
-            serve(args.report, args.port, args.release_report,
-                  release_store=args.release_store, health_url=args.health_url, alert_report=args.alert_report,
-                  admin_upstream=args.admin_upstream)
         else:
             if args.command == 'watch':
                 state = state_directory()

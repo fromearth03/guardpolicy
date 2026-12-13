@@ -197,3 +197,15 @@
   The libraries below that package are then unknown. The scan now reads this message and
   stays incomplete.
 - Regression. `MavenTest.test_failures_keep_the_scan_incomplete_and_give_the_reason`.
+
+## The dashboard could not start after an update
+
+- Symptom. On 2026-12-13 a deployment passed, but the live dashboard answered HTTP 502 for
+  several minutes. The shop and the agent worked.
+- Localization. The container was up and not listening. Its memory was at the 24 MiB limit and
+  the process waited for file pages that the kernel kept removing.
+- Root cause and fix. The dashboard command loaded the whole scanner, and new scanner code used
+  the last free memory. The dashboard now loads only its own modules, which saves about 5 MB,
+  and the limit is 64 MiB. The deployment script checked the shop and the webhook only. It now
+  checks the dashboard too.
+- Regression. `DashboardStartTest.test_dashboard_starts_without_loading_the_scanner`.
