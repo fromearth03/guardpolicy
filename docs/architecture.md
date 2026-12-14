@@ -1,4 +1,4 @@
-# GuardPolicy architecture
+# SgrA* (GuardPolicy) architecture
 
 ```mermaid
 flowchart LR
