@@ -12,7 +12,8 @@ from .inventory import collect
 from .policy import evaluate, event
 
 
-def scan(root: Path, *, feeds=None, exposed=False):
+def scan_data(root: Path, *, feeds=None):
+    """Collect resolved dependency and advisory evidence for a policy evaluator."""
     inventory = collect(root)
     report = {
         'timestamp': datetime.now(timezone.utc).isoformat(),
@@ -30,15 +31,21 @@ def scan(root: Path, *, feeds=None, exposed=False):
     except FeedError as error:
         report['scan_error'] = str(error)
     complete = report['lookup_complete'] and not inventory.warnings
+    report['status'] = (
+        'incomplete' if not complete else 'findings' if report['findings'] else 'clean'
+    )
+    return report
+
+
+def scan(root: Path, *, feeds=None, exposed=False):
+    report = scan_data(root, feeds=feeds)
+    complete = report['status'] != 'incomplete'
     entries = [event(finding, scan_ok=complete, exposed=exposed) for finding in report['findings']]
     entries.append(event(scan_ok=complete))
     decisions = evaluate(entries)
     for finding, decision in zip(report['findings'], decisions):
         finding['policy'] = decision
     report['scan_policy'] = decisions[-1]
-    report['status'] = (
-        'incomplete' if not complete else 'findings' if report['findings'] else 'clean'
-    )
     return report
 
 
@@ -56,12 +63,14 @@ def check_candidate(baseline, candidate, *, tests_passed: bool, health_ok: bool)
     coverage = old_manifests <= new_manifests and old_packages <= new_packages
     scan_ok = baseline['status'] != 'incomplete' and candidate['status'] != 'incomplete' and coverage
     removed, added = sorted(before - after), sorted(after - before)
-    verified = bool(removed) and not after
-    # The assignment's release rule evaluates an independently checked clean candidate,
+    # A partial fix is safe when it removes at least one advisory and adds none.
+    verified = bool(removed) and not added
+    # The assignment's release rule evaluates an independently checked candidate,
     # separate from the original vulnerable deployment's block decision.
     candidate_event = event(
         {'package': 'candidate', 'fixed_versions': ['verified']},
         scan_ok=scan_ok, tests_passed=tests_passed, health_ok=health_ok, patch_verified=verified,
+        remaining_findings=float(len(after)),
     )
     decision = evaluate([candidate_event])[0]
     return {

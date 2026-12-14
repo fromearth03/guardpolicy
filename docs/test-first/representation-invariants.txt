@@ -1,0 +1,127 @@
+
+Thanks for using JUnit! Support its development at https://junit.org/sponsoring
+
+╷
+├─ JUnit Platform Suite ✔
+├─ JUnit Jupiter ✔
+│  └─ AgentInvariantTest ✔
+│     ├─ workerDetectsAnInvalidProjectBeforeStopping() ✘ Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+│     ├─ workerRejectsInvalidQueueInputsAndDrainsValidWork() ✘ Multiple Failures (3 failures)
+│     │        	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+│     │        	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+│     │        	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+│     ├─ commandContextDetectsCorruptStatusBeforeReturningASnapshot() ✘ Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+│     └─ decisionLogDetectsANullStoredDecisionBeforeCounting() ✘ Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+└─ JUnit Vintage ✔
+
+Failures (4):
+  JUnit Jupiter:AgentInvariantTest:workerDetectsAnInvalidProjectBeforeStopping()
+    MethodSource [className = 'security.agent.AgentInvariantTest', methodName = 'workerDetectsAnInvalidProjectBeforeStopping', methodParameterTypes = '']
+    => org.opentest4j.AssertionFailedError: Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+       org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+       org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+       security.agent.AgentInvariantTest.workerDetectsAnInvalidProjectBeforeStopping(AgentInvariantTest.java:36)
+       java.base/java.lang.reflect.Method.invoke(Method.java:580)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+  JUnit Jupiter:AgentInvariantTest:workerRejectsInvalidQueueInputsAndDrainsValidWork()
+    MethodSource [className = 'security.agent.AgentInvariantTest', methodName = 'workerRejectsInvalidQueueInputsAndDrainsValidWork', methodParameterTypes = '']
+    => org.opentest4j.MultipleFailuresError: Multiple Failures (3 failures)
+	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+	org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:80)
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:44)
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:38)
+       org.junit.jupiter.api.Assertions.assertAll(Assertions.java:2944)
+       security.agent.AgentInvariantTest.workerRejectsInvalidQueueInputsAndDrainsValidWork(AgentInvariantTest.java:43)
+       [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+         org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+         security.agent.AgentInvariantTest.lambda$workerRejectsInvalidQueueInputsAndDrainsValidWork$2(AgentInvariantTest.java:44)
+         [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+         org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+         security.agent.AgentInvariantTest.lambda$workerRejectsInvalidQueueInputsAndDrainsValidWork$4(AgentInvariantTest.java:45)
+         [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Expected java.lang.IllegalArgumentException to be thrown, but nothing was thrown.
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+         org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+         org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+         security.agent.AgentInvariantTest.lambda$workerRejectsInvalidQueueInputsAndDrainsValidWork$6(AgentInvariantTest.java:46)
+         [...]
+  JUnit Jupiter:AgentInvariantTest:commandContextDetectsCorruptStatusBeforeReturningASnapshot()
+    MethodSource [className = 'security.agent.AgentInvariantTest', methodName = 'commandContextDetectsCorruptStatusBeforeReturningASnapshot', methodParameterTypes = '']
+    => org.opentest4j.AssertionFailedError: Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+       org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+       org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+       security.agent.AgentInvariantTest.commandContextDetectsCorruptStatusBeforeReturningASnapshot(AgentInvariantTest.java:30)
+       java.base/java.lang.reflect.Method.invoke(Method.java:580)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+  JUnit Jupiter:AgentInvariantTest:decisionLogDetectsANullStoredDecisionBeforeCounting()
+    MethodSource [className = 'security.agent.AgentInvariantTest', methodName = 'decisionLogDetectsANullStoredDecisionBeforeCounting', methodParameterTypes = '']
+    => org.opentest4j.AssertionFailedError: Expected java.lang.AssertionError to be thrown, but nothing was thrown.
+       org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:152)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:73)
+       org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+       org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+       security.agent.AgentInvariantTest.decisionLogDetectsANullStoredDecisionBeforeCounting(AgentInvariantTest.java:59)
+       java.base/java.lang.reflect.Method.invoke(Method.java:580)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+Test run finished after 186 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[         4 tests found           ]
+[         0 tests skipped         ]
+[         4 tests started         ]
+[         0 tests aborted         ]
+[         0 tests successful      ]
+[         4 tests failed          ]
+
+
+Verification with checks active at method boundaries
+
+Thanks for using JUnit! Support its development at https://junit.org/sponsoring
+
+╷
+├─ JUnit Platform Suite ✔
+├─ JUnit Jupiter ✔
+│  └─ AgentInvariantTest ✔
+│     ├─ workerDetectsAnInvalidProjectBeforeStopping() ✔
+│     ├─ workerRejectsInvalidQueueInputsAndDrainsValidWork() ✔
+│     ├─ commandContextDetectsCorruptStatusBeforeReturningASnapshot() ✔
+│     └─ decisionLogDetectsANullStoredDecisionBeforeCounting() ✔
+└─ JUnit Vintage ✔
+
+Test run finished after 222 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[         4 tests found           ]
+[         0 tests skipped         ]
+[         4 tests started         ]
+[         0 tests aborted         ]
+[         4 tests successful      ]
+[         0 tests failed          ]
+

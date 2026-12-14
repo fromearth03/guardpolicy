@@ -3,8 +3,22 @@ from collections.abc import Mapping
 from pathlib import Path
 import json
 import math
+import os
+import subprocess
 
 SUPPORTED = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx'}
+
+
+def run_linevul(project: Path, out: Path, spans: Path | None, top_k: int) -> int:
+    root = Path(__file__).resolve().parents[1]
+    executable = root / 'linevul' / '.venv' / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    if not executable.is_file():
+        raise ValueError('Set up the LineVul virtual environment in docs/linevul.md')
+    command = [str(executable), '-m', 'linevul.infer', str(project.absolute()),
+               '--out', str(out.absolute()), '--top-k', str(top_k)]
+    if spans is not None:
+        command.extend(['--spans', str(spans.absolute())])
+    return subprocess.run(command, cwd=root, check=False).returncode
 
 
 def import_findings(project: Path, report: Path) -> dict:

@@ -1,0 +1,56 @@
+Scenario rollback at 2026-12-06T16:42:25Z
+Before, through gp-proxy
+{"status":"ok","release":"baseline","app":"1.0.0","dependencies":{"lodash":"4.17.20"}}
+Signed dependabot_alert 3ed207fa-3ece-493a-b7b8-f5317a9a929a: HTTP 202
+Smee forwarded to Java
+gp-smee  | POST http://gp-agent:8766/webhook/github - 202
+gp-agent  | Updating npm lodash: 4.17.20 → 4.18.1
+Java decision: WEBHOOK rolled_back active=baseline
+Actions: alert, stage_patch, deploy_patch, rollback
+Matched rules: 05 Prepare available fix, 09 Warn about high severity, 07 Deploy verified patch, 08 Roll back failed candidate
+test: passed
+> guardpolicy-demo-shop@1.0.0 test
+> node app.test.cjs
+
+✔ shop sums cart prices with lodash and reports the installed version (59.80084ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 65.111892
+build: passed
+start: passed
+preflight: passed
+http://gp-app-green:3000/health HTTP 200 {"app": "1.0.0", "dependencies": {"lodash": "4.18.1"}, "release": "candidate-d9e687cc7c94", "status": "ok"}
+activate: passed
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+2026/12/06 16:43:00 [notice] 50#50: signal process started
+Switched blue/baseline to green/candidate-d9e687cc7c94
+health: failed
+GuardPolicy deploy: http://gp-proxy:8080/health HTTP 503
+rollback: passed
+Started gp-app-blue for baseline
+http://gp-app-blue:3000/health HTTP 200 {"app": "1.0.0", "dependencies": {"lodash": "4.17.20"}, "release": "baseline", "status": "ok"}
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+2026/12/06 16:43:01 [notice] 63#63: signal process started
+http://gp-proxy:8080/health HTTP 200 {"app": "1.0.0", "dependencies": {"lodash": "4.17.20"}, "release": "baseline", "status": "ok"}
+Rolled back to blue/baseline
+After, through gp-proxy
+{"status":"ok","release":"baseline","app":"1.0.0","dependencies":{"lodash":"4.17.20"}}
+{"active": "baseline", "containers": {"blue": {"memory_bytes": 50331648, "release": "baseline", "running": true}, "green": {"memory_bytes": 50331648, "release": "candidate-d9e687cc7c94", "running": true}}, "route": {"colour": "blue", "previous": null, "release": "baseline"}}
+Existing dashboard API
+{"service": {"state": "healthy", "status_code": 200, "elapsed_ms": 1, "checked_at": "2026-12-06T16:43:02.351858+00:00"}, "release": {"state": "active", "name": "baseline"}}
+Dashboard release: rolled_back; dashboard active scan: findings
+Container memory limits and port bindings
+/gp-proxy 16777216 {"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}],"8767/tcp":[{"HostIp":"127.0.0.1","HostPort":"8765"}]} oom=false
+/gp-agent 184549376 {} oom=false
+/gp-dashboard 25165824 {} oom=false
+/gp-smee 58720256 {} oom=false
+/gp-app-blue 50331648 {} oom=false
+/gp-app-green 50331648 {} oom=false
+Maximum capped container memory with gp-test: 444596224 bytes

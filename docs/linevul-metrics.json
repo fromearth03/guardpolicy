@@ -1,0 +1,78 @@
+{
+  "dataset": "PrimeVul",
+  "split": "primevul_test.jsonl",
+  "split_sha256": {
+    "primevul_train_paired.jsonl": "1b2853c09ac10b5b60d8e995cbf4461b65414dcf90e0cc5086b788caeae1aaaa",
+    "primevul_valid.jsonl": "7f0b4d05b063c20d5cf57478128538b8c0c36354e8def7f2d4febe6773b9dc7c",
+    "primevul_test.jsonl": "c9dcab5ee897da36eccf0dbb3b510de2dab66a7dec681af29a7a28c8a53331c4"
+  },
+  "sample": {
+    "method": "All held-out positives and an equal seeded sample of held-out negatives after baseline deduplication",
+    "seed": 7331,
+    "heldout_functions": 24788,
+    "functions": 1098,
+    "positives": 549,
+    "negatives": 549,
+    "heldout_row_indices_sha256": "212b5694a4dfd8bbdf9eae85f69016d24529263339e3b7beb71495d22bc09c24"
+  },
+  "confusion_matrix_order": [
+    [
+      "TN",
+      "FP"
+    ],
+    [
+      "FN",
+      "TP"
+    ]
+  ],
+  "linevul": {
+    "trained_on": "Big-Vul",
+    "threshold": 0.5,
+    "threshold_comparison": ">",
+    "checkpoint_sha256": "1b18ff8e75af787520a00139bd86e70d02eb448c716290ee7b2cb20bda61a67b",
+    "device": "cpu",
+    "threads": 2,
+    "batch_size": 4,
+    "max_tokens": 512,
+    "versions": {
+      "torch": "2.7.1+cpu",
+      "transformers": "4.57.6",
+      "tokenizers": "0.22.2"
+    },
+    "elapsed_seconds": 881.63,
+    "precision": 0.7880794701986755,
+    "recall": 0.2167577413479053,
+    "f1": 0.34,
+    "confusion_matrix": [
+      [
+        517,
+        32
+      ],
+      [
+        430,
+        119
+      ]
+    ]
+  },
+  "baseline": {
+    "model": "binary bag of tokens with logistic regression",
+    "trained_on": "PrimeVul",
+    "threshold": 0.8275133712369717,
+    "threshold_comparison": ">=",
+    "metrics_sha256": "764901b91f2efe7cae9456ef5a34f8778ccfcd71db11ca89b46c58dcc941591e",
+    "predictions_sha256": "426199ff02e5ac5bcd98ce420e9960d2e4c997cccb1b3c1723e351c16e72210f",
+    "precision": 0.7311827956989247,
+    "recall": 0.12386156648451731,
+    "f1": 0.2118380062305296,
+    "confusion_matrix": [
+      [
+        524,
+        25
+      ],
+      [
+        481,
+        68
+      ]
+    ]
+  }
+}

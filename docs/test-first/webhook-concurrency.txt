@@ -1,0 +1,122 @@
+First build with the dispatch tests in place
+test/security/agent/AgentSupervisorTest.java:239: error: cannot find symbol
+    private static int deliver(WebhookServer.Dispatcher webhook, byte[] secret, String repository, String action,
+                                            ^
+  symbol:   class Dispatcher
+  location: class WebhookServer
+test/security/agent/AgentSupervisorTest.java:181: error: cannot find symbol
+            var webhook = new WebhookServer.Dispatcher(secret, Map.of("owner/project", project), supervisor);
+                                           ^
+  symbol:   class Dispatcher
+  location: class WebhookServer
+test/security/agent/AgentSupervisorTest.java:228: error: cannot find symbol
+            var webhook = new WebhookServer.Dispatcher(secret, Map.of("owner/one", one, "owner/two", two), supervisor);
+                                           ^
+  symbol:   class Dispatcher
+  location: class WebhookServer
+3 errors
+
+In-process dispatcher with the original delivery ID and digest logic
+
+Thanks for using JUnit! Support its development at https://junit.org/sponsoring
+
+╷
+├─ JUnit Platform Suite ✔
+├─ JUnit Jupiter ✔
+│  └─ AgentSupervisorTest ✔
+│     ├─ concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce() ✘ Multiple Failures (3 failures)
+│     │        	org.opentest4j.AssertionFailedError: Accepted deliveries per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1033=2, CVE-2026-1011=2, CVE-2026-1032=2, CVE-2026-1010=2, CVE-2026-1035=2, CVE-2026-1013=2, CVE-2026-1034=2, CVE-2026-1012=2, CVE-2026-1037=2, CVE-2026-1015=2, CVE-2026-1036=2, CVE-2026-1014=2, CVE-2026-1039=2, CVE-2026-1017=2, CVE-2026-1038=2, CVE-2026-1016=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1024=2, CVE-2026-1002=2, CVE-2026-1023=2, CVE-2026-1001=2, CVE-2026-1026=2, CVE-2026-1004=2, CVE-2026-1025=2, CVE-2026-1003=2, CVE-2026-1028=2, CVE-2026-1006=2, CVE-2026-1027=2, CVE-2026-1005=2, CVE-2026-1008=2, CVE-2026-1029=2, CVE-2026-1007=2}>
+│     │        	org.opentest4j.AssertionFailedError: Completed webhook scans per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1011=2, CVE-2026-1033=2, CVE-2026-1010=2, CVE-2026-1032=2, CVE-2026-1013=2, CVE-2026-1035=2, CVE-2026-1012=2, CVE-2026-1034=2, CVE-2026-1015=2, CVE-2026-1037=2, CVE-2026-1014=2, CVE-2026-1036=2, CVE-2026-1017=2, CVE-2026-1039=2, CVE-2026-1016=2, CVE-2026-1038=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1002=2, CVE-2026-1024=2, CVE-2026-1001=2, CVE-2026-1023=2, CVE-2026-1004=2, CVE-2026-1026=2, CVE-2026-1003=2, CVE-2026-1025=2, CVE-2026-1006=2, CVE-2026-1028=2, CVE-2026-1005=2, CVE-2026-1027=2, CVE-2026-1008=2, CVE-2026-1007=2, CVE-2026-1029=2}>
+│     │        	org.opentest4j.AssertionFailedError: Decisions including the final scan ==> expected: <41> but was: <81>
+│     └─ alertDeduplicationIsScopedToTheRepositoryAndReopenEvent() ✘ expected: <204> but was: <202>
+└─ JUnit Vintage ✔
+
+Failures (2):
+  JUnit Jupiter:AgentSupervisorTest:concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce()
+    MethodSource [className = 'security.agent.AgentSupervisorTest', methodName = 'concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce', methodParameterTypes = '']
+    => org.opentest4j.MultipleFailuresError: Multiple Failures (3 failures)
+	org.opentest4j.AssertionFailedError: Accepted deliveries per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1033=2, CVE-2026-1011=2, CVE-2026-1032=2, CVE-2026-1010=2, CVE-2026-1035=2, CVE-2026-1013=2, CVE-2026-1034=2, CVE-2026-1012=2, CVE-2026-1037=2, CVE-2026-1015=2, CVE-2026-1036=2, CVE-2026-1014=2, CVE-2026-1039=2, CVE-2026-1017=2, CVE-2026-1038=2, CVE-2026-1016=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1024=2, CVE-2026-1002=2, CVE-2026-1023=2, CVE-2026-1001=2, CVE-2026-1026=2, CVE-2026-1004=2, CVE-2026-1025=2, CVE-2026-1003=2, CVE-2026-1028=2, CVE-2026-1006=2, CVE-2026-1027=2, CVE-2026-1005=2, CVE-2026-1008=2, CVE-2026-1029=2, CVE-2026-1007=2}>
+	org.opentest4j.AssertionFailedError: Completed webhook scans per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1011=2, CVE-2026-1033=2, CVE-2026-1010=2, CVE-2026-1032=2, CVE-2026-1013=2, CVE-2026-1035=2, CVE-2026-1012=2, CVE-2026-1034=2, CVE-2026-1015=2, CVE-2026-1037=2, CVE-2026-1014=2, CVE-2026-1036=2, CVE-2026-1017=2, CVE-2026-1039=2, CVE-2026-1016=2, CVE-2026-1038=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1002=2, CVE-2026-1024=2, CVE-2026-1001=2, CVE-2026-1023=2, CVE-2026-1004=2, CVE-2026-1026=2, CVE-2026-1003=2, CVE-2026-1025=2, CVE-2026-1006=2, CVE-2026-1028=2, CVE-2026-1005=2, CVE-2026-1027=2, CVE-2026-1008=2, CVE-2026-1007=2, CVE-2026-1029=2}>
+	org.opentest4j.AssertionFailedError: Decisions including the final scan ==> expected: <41> but was: <81>
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:80)
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:44)
+       org.junit.jupiter.api.AssertAll.assertAll(AssertAll.java:38)
+       org.junit.jupiter.api.Assertions.assertAll(Assertions.java:2944)
+       security.agent.AgentSupervisorTest.concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce(AgentSupervisorTest.java:215)
+       [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Accepted deliveries per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1033=2, CVE-2026-1011=2, CVE-2026-1032=2, CVE-2026-1010=2, CVE-2026-1035=2, CVE-2026-1013=2, CVE-2026-1034=2, CVE-2026-1012=2, CVE-2026-1037=2, CVE-2026-1015=2, CVE-2026-1036=2, CVE-2026-1014=2, CVE-2026-1039=2, CVE-2026-1017=2, CVE-2026-1038=2, CVE-2026-1016=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1024=2, CVE-2026-1002=2, CVE-2026-1023=2, CVE-2026-1001=2, CVE-2026-1026=2, CVE-2026-1004=2, CVE-2026-1025=2, CVE-2026-1003=2, CVE-2026-1028=2, CVE-2026-1006=2, CVE-2026-1027=2, CVE-2026-1005=2, CVE-2026-1008=2, CVE-2026-1029=2, CVE-2026-1007=2}>
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+         org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+         org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+         org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:182)
+         org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1156)
+         [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Completed webhook scans per alert ==> expected: <{CVE-2026-1031=1, CVE-2026-1030=1, CVE-2026-1011=1, CVE-2026-1033=1, CVE-2026-1010=1, CVE-2026-1032=1, CVE-2026-1013=1, CVE-2026-1035=1, CVE-2026-1012=1, CVE-2026-1034=1, CVE-2026-1015=1, CVE-2026-1037=1, CVE-2026-1014=1, CVE-2026-1036=1, CVE-2026-1017=1, CVE-2026-1039=1, CVE-2026-1016=1, CVE-2026-1038=1, CVE-2026-1019=1, CVE-2026-1018=1, CVE-2026-1040=1, CVE-2026-1020=1, CVE-2026-1022=1, CVE-2026-1021=1, CVE-2026-1009=1, CVE-2026-1002=1, CVE-2026-1024=1, CVE-2026-1001=1, CVE-2026-1023=1, CVE-2026-1004=1, CVE-2026-1026=1, CVE-2026-1003=1, CVE-2026-1025=1, CVE-2026-1006=1, CVE-2026-1028=1, CVE-2026-1005=1, CVE-2026-1027=1, CVE-2026-1008=1, CVE-2026-1007=1, CVE-2026-1029=1}> but was: <{CVE-2026-1031=2, CVE-2026-1030=2, CVE-2026-1011=2, CVE-2026-1033=2, CVE-2026-1010=2, CVE-2026-1032=2, CVE-2026-1013=2, CVE-2026-1035=2, CVE-2026-1012=2, CVE-2026-1034=2, CVE-2026-1015=2, CVE-2026-1037=2, CVE-2026-1014=2, CVE-2026-1036=2, CVE-2026-1017=2, CVE-2026-1039=2, CVE-2026-1016=2, CVE-2026-1038=2, CVE-2026-1019=2, CVE-2026-1018=2, CVE-2026-1040=2, CVE-2026-1020=2, CVE-2026-1022=2, CVE-2026-1021=2, CVE-2026-1009=2, CVE-2026-1002=2, CVE-2026-1024=2, CVE-2026-1001=2, CVE-2026-1023=2, CVE-2026-1004=2, CVE-2026-1026=2, CVE-2026-1003=2, CVE-2026-1025=2, CVE-2026-1006=2, CVE-2026-1028=2, CVE-2026-1005=2, CVE-2026-1027=2, CVE-2026-1008=2, CVE-2026-1007=2, CVE-2026-1029=2}>
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+         org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+         org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+         org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:182)
+         org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1156)
+         [...]
+       Suppressed: org.opentest4j.AssertionFailedError: Decisions including the final scan ==> expected: <41> but was: <81>
+         org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+         org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+         org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+         org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+         org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:563)
+         [...]
+  JUnit Jupiter:AgentSupervisorTest:alertDeduplicationIsScopedToTheRepositoryAndReopenEvent()
+    MethodSource [className = 'security.agent.AgentSupervisorTest', methodName = 'alertDeduplicationIsScopedToTheRepositoryAndReopenEvent', methodParameterTypes = '']
+    => org.opentest4j.AssertionFailedError: expected: <204> but was: <202>
+       org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+       org.junit.jupiter.api.AssertionFailureBuilder.buildAndThrow(AssertionFailureBuilder.java:132)
+       org.junit.jupiter.api.AssertEquals.failNotEqual(AssertEquals.java:197)
+       org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:150)
+       org.junit.jupiter.api.AssertEquals.assertEquals(AssertEquals.java:145)
+       org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:531)
+       security.agent.AgentSupervisorTest.alertDeduplicationIsScopedToTheRepositoryAndReopenEvent(AgentSupervisorTest.java:232)
+       java.base/java.lang.reflect.Method.invoke(Method.java:580)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+       java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+
+Test run finished after 722 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[         2 tests found           ]
+[         0 tests skipped         ]
+[         2 tests started         ]
+[         0 tests aborted         ]
+[         0 tests successful      ]
+[         2 tests failed          ]
+
+
+In-process dispatcher after adding repository alert identity
+
+Thanks for using JUnit! Support its development at https://junit.org/sponsoring
+
+╷
+├─ JUnit Platform Suite ✔
+├─ JUnit Jupiter ✔
+│  └─ AgentSupervisorTest ✔
+│     ├─ concurrentDependabotDeliveriesDispatchEachAlertExactlyOnce() ✔
+│     └─ alertDeduplicationIsScopedToTheRepositoryAndReopenEvent() ✔
+└─ JUnit Vintage ✔
+
+Test run finished after 657 ms
+[         4 containers found      ]
+[         0 containers skipped    ]
+[         4 containers started    ]
+[         0 containers aborted    ]
+[         4 containers successful ]
+[         0 containers failed     ]
+[         2 tests found           ]
+[         0 tests skipped         ]
+[         2 tests started         ]
+[         0 tests aborted         ]
+[         2 tests successful      ]
+[         0 tests failed          ]
+

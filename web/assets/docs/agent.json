@@ -1,0 +1,30 @@
+[
+  {
+    "id": "filter-source",
+    "x": 49.55,
+    "y": 44.19,
+    "width": 7.92,
+    "height": 4
+  },
+  {
+    "id": "filter-project",
+    "x": 58.02,
+    "y": 44.19,
+    "width": 8.06,
+    "height": 4
+  },
+  {
+    "id": "timeline-item",
+    "x": 5.69,
+    "y": 55.02,
+    "width": 60.31,
+    "height": 7.2
+  },
+  {
+    "id": "workers",
+    "x": 69.48,
+    "y": 40.7,
+    "width": 26.63,
+    "height": 21.63
+  }
+]

@@ -11,6 +11,8 @@ import re
 import threading
 import time
 
+from .exploits import ExploitLists
+
 
 class FeedError(RuntimeError):
     pass
@@ -88,8 +90,9 @@ def normalize_advisory(data, package=None, ecosystem=None):
 
 
 class Feeds:
-    def __init__(self,osv='https://api.osv.dev/v1',epss='https://api.first.org/data/v1/epss'):
+    def __init__(self,osv='https://api.osv.dev/v1',epss='https://api.first.org/data/v1/epss',lists=None):
         self.osv=osv.rstrip('/');self.epss=epss
+        self.lists=lists or ExploitLists()
         self._cache={};self._lock=threading.Lock()
 
     def _record(self,identifier):
@@ -157,10 +160,11 @@ class Feeds:
                     probability=float(row['epss'])
                     if not math.isfinite(probability) or not 0<=probability<=1:raise FeedError('Invalid EPSS probability')
                     epss_results[row['cve']]=(probability,row.get('date'))
-            except (FeedError,KeyError,ValueError) as error:enrichment_errors.append(str(error))
+            except (FeedError,KeyError,TypeError,ValueError) as error:enrichment_errors.append(str(error))
         for finding in findings:
             if finding['cve'] in epss_results:
                 finding['epss'],finding['epss_date']=epss_results[finding['cve']]
+        enrichment_errors+=self.lists.mark(findings)
         # Stable ordering preserves unknown scores without presenting them as measured zero.
         findings.sort(key=lambda f:(-(f['epss'] if f['epss'] is not None else -1),
                                    -(f['cvss'] if f['cvss'] is not None else -1),f['id']))
