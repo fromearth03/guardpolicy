@@ -1,192 +1,85 @@
-# GuardPolicy
+# SgrA* (GuardPolicy)
 
-GuardPolicy checks dependency versions against public advisories and applies deployment
-policies from the SE-314 Assignment 2 DSL. It uses the dependency inventory, OSV advisories,
-FIRST EPSS risk scores, the CISA list of exploited vulnerabilities (KEV) and the Exploit-DB
-list of public exploits. The dashboard also accepts C/C++ source-review results.
+A security agent that finds packages with known security holes, updates them, tests the result
+and puts the safe version live. When an update breaks the app, an LLM writes the repair and a
+person must approve it.
 
-## Run locally
+**[Live dashboard](https://sgra.stellar-trace.tech)** ·
+[Demo shop](https://sgra.stellar-trace.tech/shop) ·
+[Guide](https://sgra.stellar-trace.tech/docs) ·
+[Commands](docs/usage.md)
 
-Use Python 3.11+, Java 21, and Bash. Live feeds require internet access and no API keys.
+[![The live dashboard: 6 advisories before the update and 0 after](docs/screenshots/overview.jpg)](https://sgra.stellar-trace.tech)
+
+## A real run
+
+On 8 December 2026 the agent worked on the live demo shop, which had 6 known advisories.
+
+1. It updated `lodash` from 4.17.20 to 4.18.1 and `marked` from 2.1.3 to 4.0.10.
+2. The new `marked` broke the shop page, so the tests failed and nothing went live.
+3. Gemini wrote a patch, and the tests passed in a container without network or secrets.
+4. A person reviewed and merged the pull request.
+5. The agent tested and scanned again, then switched the shop to the new version. The scan
+   showed 0 advisories.
+
+## How it works
+
+| Step | What happens |
+|---|---|
+| Scan | Reads the lockfiles and checks OSV, EPSS, CISA KEV and Exploit-DB |
+| Decide | 20 rules in our own policy language choose the action |
+| Update | Builds the new version next to the live one and runs the tests |
+| Repair | Asks the LLM for a patch if the tests fail, at most 3 times |
+| Deploy | Switches traffic only after the health checks pass |
+| Roll back | Returns to the old version if the new one fails |
+
+If a score or a package list is missing, the agent asks a person. It never guesses.
+
+## Built with
+
+- **Java 21:** the policy language (ANTLR 4), immutable data types, and one worker thread for
+  each project.
+- **Python, standard library only:** scanning, updates, releases and the dashboard server.
+- **Docker and GitHub Actions:** isolated tests, two-version deployment and automatic delivery.
+- **LineVul, cppcheck and flawfinder:** hints about risky C and C++ code for a human reviewer.
+
+## Run it
+
+You need Python 3.11 or later, Java 21 and Bash. No API key is needed.
 
 ```bash
 bash scripts/build-core.sh
-bash scripts/test-core.sh
-python3 -m unittest discover -s tests -v
-java -ea -cp 'core/build/classes:core/lib/*' security.AgentMain run --project fixtures/multi-ecosystem --once
 python3 -m agent scan fixtures/multi-ecosystem
 python3 -m agent dashboard
 ```
 
-Run the Java command from the repository root. Omit `--once` to watch continuously
-and repeat `--project` to assign one worker per project. The default scan interval
-is five minutes. Override it with `--interval-seconds N`. Each run writes a new
-`data/agent-events-*.json` file. Use `--log FILE` to select an unused path or
-`--policy FILE` to select a policy. Rules with errors are skipped and their
-diagnostics appear in the log. Sandbox remediation waits for a valid policy.
-A one-shot run exits with status 1 for an incomplete scan, failed or blocked
-remediation, a rollback, or policy diagnostics. If a project worker crashes, the agent
-records it and exits with status 70, so that a service manager can restart it.
+Open http://127.0.0.1:8765. The example project has old packages on purpose, so the scan
+reports findings.
 
-Open http://127.0.0.1:8765 to view the Python scan report. For CI, use
-`python3 -m agent scan /path/to/project --gate`.
-The dashboard has separate Overview, Advisory Findings, Maintenance, and Source Review pages.
-Overview refreshes every 30 seconds. With `--release-store /path/to/store` it reads the active
-release pointer and the latest decision. With `--health-url http://127.0.0.1:8080/health` it probes
-the configured local app and shows its latest HTTP status, response time, and check time.
-The release decision and its recorded checks are shown separately from the live probe.
-The report lists affected versions, known fixes, EPSS scores, matched rules and coverage
-notices. Missing risk data stays unknown in the report. A missing CVSS or EPSS score asks
-for manual review. An advisory that has only a CVSS v4 score counts as unknown, because
-GuardPolicy calculates CVSS v3 scores only. The scan gate blocks findings and incomplete
-scans regardless of their score. Add `--exposed` if the project serves the internet. Then
-a public exploit also triggers isolation.
-
-The public dashboard also links to `/admin`. GitHub users with write access to the
-configured repository can change agent settings, rotate credentials, validate deployment
-policy, and review the audit log.
-See [Admin setup and local development](docs/admin.md).
-
-| Ecosystem | Inputs |
-|---|---|
-| npm | package-lock.json or npm-shrinkwrap.json |
-| Python | Poetry, uv or Pipenv lockfile, or requirements.txt |
-| Go | go.mod, go.work |
-| Rust | Cargo.lock |
-| Java | pom.xml with `--resolve-maven` |
-| .NET | packages.lock.json |
-| PHP | composer.lock |
-| Ruby | Gemfile.lock |
-
-A scan is complete only when the files list every package that the project uses, including
-the packages of packages. Otherwise the status is `incomplete`, the report names the file and
-the reason, and the CI gate fails. These inputs need one more step:
-
-- `requirements.txt` is complete when every line has a `--hash`. `pip-compile --generate-hashes`
-  writes such a file.
-- `go.mod` is complete for Go 1.17 and later. Run `go mod tidy` in older modules.
-- `pom.xml` names only direct libraries. `python3 -m agent scan PROJECT --resolve-maven` runs
-  Maven in a locked Docker container to list all of them. The container gets only the `pom.xml`
-  files. For the Java agent, set `GP_RESOLVE_MAVEN=1`.
-- Yarn, pnpm and Gradle files are reported as not supported.
-
-For any of these, a CycloneDX `bom.json` from your build tool in the same folder also
-completes the scan, if it lists the packages that the file names.
-For root-to-package paths in the Java log, include `metadata.component.bom-ref`,
-component `bom-ref` values, and explicit `dependencies` edges in the SBOM.
-
-## Scan as soon as a Dependabot alert arrives
-
-Run the webhook listener with a repository and its local project path. Put the shared
-secret in the process environment as `GUARDPOLICY_WEBHOOK_SECRET` (at least 32 bytes).
+Run all tests:
 
 ```bash
-java -ea -cp 'core/build/classes:core/lib/*' security.AgentMain run \
-  --project /path/to/project --webhook owner/application /path/to/project
+bash scripts/test-core.sh
+python3 -m unittest discover -s tests
 ```
 
-Configure the repository's Dependabot alerts and send its `dependabot_alert` webhook to
-`/webhook/github` through your public HTTPS reverse proxy. Forward that path to the
-listener at `127.0.0.1:8766`. Configure GitHub with the same secret. The listener accepts
-new or reopened alerts, verifies the GitHub signature, and immediately queues work
-for the repository's configured project. Repeat `--webhook OWNER/REPO DIR` to map
-more repositories to watched projects. Java deduplicates recent deliveries in memory.
-GuardPolicy checks the package version against OSV and matches the alert's GHSA or CVE.
-Scheduled scans in the same Java process cover missed alerts and advisories from
-other feeds. The Python `listen` command remains available for durable SQLite
-delivery tracking and the dashboard's latest-alert report.
+## Limits
 
-For automatic sandbox updates, first use `python3 -m agent repair-demo --prepare-only`.
-Pass the resulting `release_store` path as `--project` and add `--sandbox`.
-If you use a webhook, map its repository to that same store. The Java worker stages
-updates through the Python updater, evaluates test and rescan evidence, and promotes
-or rolls back under the release-store lock. The Java decision log records the outcome.
+- Scans cover npm, Python, Go, Rust, Java, .NET, PHP and Ruby. Live deployment and LLM repair
+  cover npm only. A local demo also updates the other languages.
+- LineVul found 22% of the vulnerable functions in our test, so its results are only hints.
+- The agent calculates CVSS v3 scores. An advisory with only a v4 score goes to a person.
 
-[Dependabot webhook event](https://docs.github.com/en/webhooks/webhook-events-and-payloads#dependabot_alert) ·
-[Webhook signature verification](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries)
+## Documentation
 
-## Update and rollback
+[Commands](docs/usage.md) · [Architecture](docs/architecture.md) · [LLM repair](docs/llm-repair.md) ·
+[C/C++ review](docs/linevul.md) · [Deployment](deploy/README.md) · [Bug log](docs/bug-log.md) ·
+[Course concepts](docs/concept-mapping.md)
 
-The full repair demo requires Python with pip and venv, Node.js with npm, Go, Rust
-with Cargo, Java 21 with Maven, .NET SDK 9, PHP with Composer 2.9+, and Ruby with Bundler.
-Run the automatic repair in a fresh sandbox:
+## Team
 
-```bash
-bash scripts/build-core.sh
-python3 -m agent repair-demo
-python3 -m agent dashboard --release-report data/auto-update/latest-release.json
-```
+Semester project for SE-314 Software Construction:
+[Ali Akbar](https://github.com/fromearth03), [Danyal Khalid](https://github.com/d-khalid) and
+[Shahzaib Ahmad](https://github.com/ShahzaibAhmad05).
 
-The updater installs pinned baseline dependencies, generates a CycloneDX inventory from
-resolved package-manager metadata, and checks OSV. It selects published same-major upgrades,
-updates the real declarations, and verifies the versions installed in a new candidate.
-The eight smoke tests, HTTP health check and full dependency rescan gate promotion.
-Maintenance shows the exact versions and advisory counts before and after the release.
-
-| Updating | Sandbox declaration |
-|---|---|
-| npm | Direct `dependencies` in `npm/package.json` |
-| Go | Direct requirements in `go/go.mod` |
-| Python | Exact pins in `python/requirements.txt`, installed into an isolated virtual environment |
-| Rust | Exact pins in the top-level `[dependencies]` table in `rust/Cargo.toml` |
-| Java | Inline versions on direct dependencies in `java/pom.xml` |
-| .NET | Direct `PackageReference` versions in `dotnet/Sandbox.csproj` |
-| PHP | Direct requirements in `php/composer.json` |
-| Ruby | Explicit gem pins in `ruby/Gemfile` |
-
-Transitive versions are included in the rescan. The agent updates every package that it can
-and lists the others with a reason, such as a transitive package or one without a published
-fix. A partial update is promoted only if it has fewer advisories than the active release,
-adds none, and passes the same tests and health checks. It then asks for manual review of
-what is left.
-
-The release store keeps the active and previous releases, releases under review, and the
-newest five candidates. The agent deletes older candidates.
-
-Run `bash scripts/demo.sh` for the separate controller test that demonstrates a
-blocked candidate, an injected health failure followed by rollback, and successful
-promotion using SBOM snapshots.
-
-The GitHub workflow scans on a schedule and on pull requests. The Dependabot example
-covers eight package ecosystems. Add the relevant entries to the application repository,
-set their directories, enable Dependabot security updates, and configure required checks
-for the application tests and the advisory scan.
-
-For deployment, create a Linux release store with `versions/` and an `active` symlink to
-the current version. Stage a built candidate under `versions/` with its generated SBOM.
-Provide an operator-owned JSON file with `test` and `health` argument arrays. Run
-`python3 -m agent promote RELEASE_STORE CANDIDATE --checks CHECKS_JSON`.
-The controller locks the store, scans both versions, runs the candidate tests and
-preflight health check, evaluates the policy, updates the active symlink atomically,
-and restores the previous symlink if the post-activation health check fails.
-The release store keeps a JSON result for each decision. Show it on the dashboard
-with `dashboard --release-report RELEASE_STORE/release-result.json`. Hook commands receive `GUARDPOLICY_RELEASE` and `GUARDPOLICY_PHASE`.
-The application deployment service must consume the pointer or provide its restart
-and readiness logic as a hook.
-
-[Architecture](docs/architecture.md) · [Verification results](docs/verification.md) · [Bug log](docs/bug-log.md)
-
-For the Docker blue/green demo with webhook-triggered repair, see the [live deployment kit](deploy/README.md).
-
-## LLM repair for breaking npm upgrades
-
-In the live demo, GuardPolicy checks newer major versions when no published
-same-major candidate clears OSV. If the staged update breaks the app tests,
-the agent can ask Gemini for a source repair and rerun the tests in the isolated
-container. A verified repair opens a human-review PR and leaves the baseline
-active. Configure the optional key and model settings in the deployment kit.
-[Repair flow and safety limits](docs/llm-repair.md)
-
-## Research
-
-Use the [LineVul CPU setup](docs/linevul.md) to score a C/C++ project with the
-authors' fine-tuned model. Run `python3 -m agent review-scan PROJECT --out REPORT`
-and attach the result with `python3 -m agent scan PROJECT --source-report REPORT`.
-Model scores and line hints appear under Source review for human verification.
-The [baseline experiment](training/README.md) remains available.
-
-[OSV API](https://google.github.io/osv.dev/api/) ·
-[FIRST EPSS research](https://www.first.org/epss/research) ·
-[Dependency repair research](https://doi.org/10.1145/3729366)
-
-Third-party license texts are under `core/lib`.
+The third-party licenses are in `core/lib`.
