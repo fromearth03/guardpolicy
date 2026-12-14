@@ -30,7 +30,7 @@ const explanations = Object.freeze({
   activity: 'Recent agent decisions in plain words. Repeated identical scans are grouped with a count.',
   'findings-strip': 'Open advisories split by severity. The bar widths are proportional to the counts.',
   'packages-table': 'Every package found in the scanned manifests, with how many open advisories match its installed version.',
-  'agent-stats': 'Totals from the Java agent decision log: how often it deployed, held back a change or rolled back.',
+  'agent-stats': 'Counts from the latest 1,000 agent decisions, plus all older deployments and rollbacks.',
   'source-index': 'Functions ranked by the model probability. Select one to see its suspicious lines.',
   'nav-settings': 'Change scan, repair, GitHub and policy settings. Requires GitHub sign-in with write access to the project repository.',
   'admin-login': 'Sign in through GitHub. Access follows the repository: people with write access can change settings, everyone else can only view.',

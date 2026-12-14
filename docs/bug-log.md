@@ -1,4 +1,4 @@
-# GuardPolicy bug log
+# SgrA* (GuardPolicy) bug log
 
 ## Deep policy input crashed the Java CLI
 

@@ -1,5 +1,19 @@
 [
   {
+    "id": "pipeline",
+    "x": 3.89,
+    "y": 27.79,
+    "width": 91.18,
+    "height": 72.21
+  },
+  {
+    "id": "release-status",
+    "x": 88.11,
+    "y": 32.01,
+    "width": 5.23,
+    "height": 2.53
+  },
+  {
     "id": "repair-pr",
     "x": 31.92,
     "y": 80.85,

@@ -73,7 +73,8 @@ python3 -m unittest discover -s tests
 ## Documentation
 
 [Commands](docs/usage.md) · [Architecture](docs/architecture.md) · [LLM repair](docs/llm-repair.md) ·
-[C/C++ review](docs/linevul.md) · [Deployment](deploy/README.md) · [Bug log](docs/bug-log.md) ·
+[C/C++ review](docs/linevul.md) · [Research papers](docs/papers/README.md) ·
+[Deployment](deploy/README.md) · [Bug log](docs/bug-log.md) ·
 [Course concepts](docs/concept-mapping.md)
 
 ## Team

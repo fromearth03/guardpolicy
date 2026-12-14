@@ -1,4 +1,4 @@
-# GuardPolicy UML
+# SgrA* (GuardPolicy) UML
 
 All diagrams are Mermaid and describe the Java core in `core/src/security`. Names,
 fields and methods come from the code. Items that are private or purely internal are

@@ -18,9 +18,9 @@ WIDTH, HEIGHT = 1440, 900
 MAX_BYTES = 250_000
 OUTPUT = Path(__file__).resolve().parents[1] / 'web' / 'assets' / 'docs'
 SHOTS = {
-    'overview': ('overview', ['severity-kpi', 'active-release', 'last-scan', 'llm-status', 'ecosystem-chart']),
+    'overview': ('overview', ['hero', 'last-scan', 'story', 'activity']),
     'findings': ('findings', ['finding-search', 'finding-ecosystem', 'finding-severity', 'finding-count']),
-    'maintenance': ('remediation', ['llm-status', 'repair-cap', 'repair-cooldown', 'repair-pr', 'changes']),
+    'maintenance': ('remediation', ['pipeline', 'release-status', 'repair-pr']),
     'agent': ('agent', ['filter-source', 'filter-project', 'timeline-item', 'workers']),
     'source-review': ('source-review', ['source-model', 'source-count', 'source-files', 'source-lines']),
 }
