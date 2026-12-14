@@ -1,4 +1,4 @@
-# GuardPolicy live deployment demo
+# SgrA* (GuardPolicy) live deployment demo
 
 The shop starts on lodash 4.17.20 and marked 2.1.3. The updater checks published same-major versions against OSV first, and verifies the entire installed candidate before promotion or review. The [standalone demo app](demo-app/) includes its pinned manifest, lockfile, test and Dependabot configuration. [OSV advisory GHSA-35jh-r3h4-6jhm](https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm)
 
