@@ -48,6 +48,7 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
      * @param sourceReview workflow evidence if and only if the source is SOURCE_REVIEW
      * @throws NullPointerException if a required input is null
      * @throws IllegalArgumentException if the project, alert, or finding contradicts the scan
+     * Precondition: project is absolute and normalized, alert and sourceReview match the source, and every finding is in the inventory.
      * Postcondition: the observation cannot change after publication.
      */
     public ScanEvent {
@@ -83,6 +84,8 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
      * @param diagnostics scanner messages
      * @param activeRelease sandbox baseline, or null
      * @param alert verified Dependabot metadata, or null
+     * Precondition: source, project, findings, timestamp, inventory, graph and diagnostics are nonnull, project is absolute and normalized, alert is nonnull exactly when source is WEBHOOK, and every finding is in the inventory.
+     * Postcondition: later edits to the supplied collections cannot change this event.
      */
     public ScanEvent(Source source, Path project, List<Finding> findings, Instant timestamp,
                      DependencyInventory inventory, DependencyGraph graph, boolean complete,

@@ -15,6 +15,7 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
      * @param report nonnull validated report from the artifact importer
      * @throws NullPointerException if a required value is missing
      * @throws IllegalArgumentException if the commit or a probability is invalid
+     * Precondition: run and report are nonnull, their commits are equal and every probability is in [0, 1].
      */
     public SourceReview {
         Objects.requireNonNull(run);
@@ -37,6 +38,8 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
     /**
      * Returns the maximum model probability used by policy.
      * @return highest function score, or zero if the report contains no functions
+     * Precondition: none.
+     * Postcondition: this review is unchanged.
      */
     public double score() {
         double result = 0;
@@ -48,6 +51,8 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
     /**
      * Counts analyzer findings in functions whose model probability meets the review threshold.
      * @return number of analyzer findings in functions at or above 0.5
+     * Precondition: none.
+     * Postcondition: this review is unchanged.
      */
     public int corroborated() {
         int count = 0;
@@ -63,6 +68,8 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
      * Counts analyzer findings that the model score does not support: those in functions below the
      * threshold and those outside every function, such as in a macro or a skipped function.
      * @return number of analyzer findings that corroborated() does not count
+     * Precondition: none.
+     * Postcondition: this review is unchanged.
      */
     public int checkerOnly() {
         int count = report.has("other_findings") ? report.getAsJsonArray("other_findings").size() : 0;

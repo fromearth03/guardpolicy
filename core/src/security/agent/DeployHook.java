@@ -37,6 +37,7 @@ public final class DeployHook {
      * @param file configuration path
      * @return immutable live deployment configuration
      * @throws IOException if the file is unreadable or malformed
+     * Precondition: file names a readable, well-formed hook configuration.
      * Postcondition: modifying the file cannot alter the running configuration.
      */
     public static DeployHook load(Path file) throws IOException {

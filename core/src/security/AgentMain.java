@@ -20,6 +20,7 @@ public final class AgentMain {
     /**
      * Runs the agent from the GuardPolicy repository root.
      * @param args nonnull run arguments including at least one --project path
+     * Precondition: args is nonnull and the working directory is the GuardPolicy repository root.
      * Postcondition: a one-shot run records its decisions before exiting; a watch run waits for shutdown.
      */
     public static void main(String[] args) {

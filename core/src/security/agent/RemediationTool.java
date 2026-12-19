@@ -43,6 +43,8 @@ public interface RemediationTool {
         /**
          * Keeps one reason for each package.
          * @param reasons nonnull reasons, defensively copied
+         * Precondition: reasons and every element are nonnull.
+         * Postcondition: later edits to the input list cannot change the reasons.
          */
         public NoUpdateException(List<String> reasons) {
             super("No update is possible: " + String.join("; ", reasons));
@@ -52,6 +54,8 @@ public interface RemediationTool {
         /**
          * Returns the reasons in package order.
          * @return immutable list
+         * Precondition: none.
+         * Postcondition: this exception is unchanged.
          */
         public List<String> reasons() { return reasons; }
     }
