@@ -43,10 +43,10 @@ members of the `agent` package (`CommandContext`, `ProjectAgentWorker`, `Decisio
 How: each method comment has a main description, `@param`, `@return` and `@throws` tags,
 and a declarative `Precondition:` or `Postcondition:` sentence. Examples:
 
-- `DependencyGraph.pathTo` (`core/src/security/model/DependencyGraph.java:56`)
-- `ProjectSecurityState.record` (`.../model/ProjectSecurityState.java:59`)
-- `ReleaseHistory.activate` (`.../model/ReleaseHistory.java:57`)
-- `Engine.Policy.evaluate` (`core/src/security/Engine.java:207`)
+- `DependencyGraph.pathTo` (`core/src/security/model/DependencyGraph.java:57`)
+- `ProjectSecurityState.record` (`.../model/ProjectSecurityState.java:60`)
+- `ReleaseHistory.activate` (`.../model/ReleaseHistory.java:60`)
+- `Engine.Policy.evaluate` (`core/src/security/Engine.java:209`)
 - `CommandContext.stage` (`.../agent/CommandContext.java:207`)
 
 Check: run this from `core/`. It reports zero warnings for the files in this repository
@@ -71,18 +71,18 @@ the call, and `@throws` lists the exceptions that signal a violated precondition
 Where: the records `Dependency`, `Advisory`, `Finding`, `WebhookAlert`, `ScanEvent`,
 `Decision` and `Decision.FindingPath` in `core/src/security/model`, `ScanRequest` in
 `core/src/security/agent/ScanRequest.java:14`, and `Engine.Event` (`Engine.java:55`),
-`Engine.Result` (`Engine.java:146`) and `Engine.ParseResult` (`Engine.java:267`).
+`Engine.Result` (`Engine.java:147`) and `Engine.ParseResult` (`Engine.java:269`).
 
 How:
 
 - A record has only final components, so there are no setters.
 - The compact constructor validates the input and replaces each collection by
   `List.copyOf` or `Map.copyOf`. Later changes to the caller's list cannot reach the
-  record. Example: `Advisory` constructor at `Advisory.java:33`, `ScanEvent` constructor
+  record. Example: `Advisory` constructor at `Advisory.java:34`, `ScanEvent` constructor
   at `ScanEvent.java:49`.
 - The accessor for each collection component is overridden to return a fresh immutable
-  copy (`Advisory.aliases()` at `Advisory.java:45`, `ScanEvent.findings()` at
-  `ScanEvent.java:73`, `Decision.paths()` at `Decision.java:64`). This protects against a
+  copy (`Advisory.aliases()` at `Advisory.java:46`, `ScanEvent.findings()` at
+  `ScanEvent.java:76`, `Decision.paths()` at `Decision.java:65`). This protects against a
   future change that could store a mutable list.
 - The constructors reject invalid state: blank names (`Dependency`), scores outside
   [0, 10] or [0, 1] and non-finite values (`Advisory`), a webhook event without an alert
@@ -101,7 +101,7 @@ How, by partition and boundary:
 
 | Area | Partitions and boundaries | Tests |
 |---|---|---|
-| Dependency graph search | empty graph, unreachable target, target at the root, direct and transitive, depth 0, exact depth, depth -1 and `MAX_DEPTH + 1`, cycles, revisit with a larger budget | `DependencyGraphTest.java:17, 24, 34` |
+| Dependency graph search | empty graph, unreachable target, target at the root, direct and transitive, depth 0, exact depth, depth -1 and `MAX_DEPTH + 1`, cycles, revisit with a larger budget | `DependencyGraphTest.java:19, 24, 34` |
 | Advisory scores | valid endpoints 10.0 and 0.0, invalid 10.01 and NaN | `ModelTest.java:43` |
 | Inventory | empty, duplicate rows, distinct versions, distinct ecosystems | `ModelTest.java:25` |
 | Scan state | current, stale, wrong project | `ModelTest.java:94` |
@@ -125,8 +125,8 @@ copies with changed comparison operators show that the tests detect each boundar
 
 ### 5.1 Dependency graph search
 
-Where: `DependencyGraph.search` (`core/src/security/model/DependencyGraph.java:77`),
-called from `pathTo` (`DependencyGraph.java:56`).
+Where: `DependencyGraph.search` (`core/src/security/model/DependencyGraph.java:78`),
+called from `pathTo` (`DependencyGraph.java:57`).
 
 How: depth-first search with a depth budget. `search(node, target, remaining,
 visitedBudget, path)` returns true when the path list holds the chain from a root to the
@@ -180,7 +180,7 @@ target reachable within `remaining` edges from it was already reachable within t
 budget. Either that earlier call already found it, or it is still on the stack, or it
 failed. Keeping the largest budget (not just a visited flag) also allows a node first
 reached by a long path to be entered again by a shorter path. Test
-`DependencyGraphTest.java:34` shows this: with budget 1 there is no path, with budget 2 the
+`DependencyGraphTest.java:36` shows this: with budget 1 there is no path, with budget 2 the
 path through the shared node is found.
 
 Path invariant: the path list is extended on entry and shortened on a failed return, so on
@@ -191,8 +191,8 @@ Nodes without package data (roots and metadata nodes) are not added to the path.
 ### 5.2 AST evaluation
 
 Where: `Expr.test` and its implementations `Compare`, `And`, `Or`, `Not`
-(`core/src/security/Engine.java:81` to `106`), called by `Policy.evaluate`
-(`Engine.java:207`).
+(`core/src/security/Engine.java:82` to `106`), called by `Policy.evaluate`
+(`Engine.java:209`).
 
 How: the condition of each rule is an expression tree. `And`, `Or` and `Not` call `test`
 on their children. `Compare` calls nothing.
@@ -212,14 +212,14 @@ forever, so every call chain ends at a `Compare`. So `test` terminates. The tree
 because it was built from a finite token list.
 
 Stack depth: the depth of the call chain equals the height of the tree. The parser accepts
-at most `MAX_RULE_TOKENS = 512` tokens per rule (`Engine.java:285`) and each inner node
+at most `MAX_RULE_TOKENS = 512` tokens per rule (`Engine.java:288`) and each inner node
 needs its own operator token, so the height is at most 512. Nesting by `NOT` and
-parentheses is limited to `MAX_PARSER_NESTING = 48` (`Engine.java:286`,
-`validateComplexity` at `Engine.java:358`). That limit is what fixed the stack overflow in
+parentheses is limited to `MAX_PARSER_NESTING = 48` (`Engine.java:289`,
+`validateComplexity` at `Engine.java:362`). That limit is what fixed the stack overflow in
 the bug log. Short-circuit `&&` and `||` in `And.test` and `Or.test` only skip calls, so
 they cannot lengthen a chain.
 
-The same argument applies to the visitor `Builder` (`Engine.java:384`). Each `visit` call
+The same argument applies to the visitor `Builder` (`Engine.java:388`). Each `visit` call
 descends into a child of the ANTLR parse tree. `visitOrExpr` and `visitAndExpr` iterate
 over their children in a loop, and `visitUnaryExpr` recurses only for `NOT` and for a
 parenthesized expression. The parse tree is finite and each call moves to a smaller
@@ -253,18 +253,18 @@ The AF and RI are in the class comment, and `checkRep()` is a private method.
 
 | ADT | AF (short) | RI (short) | `checkRep` location |
 |---|---|---|---|
-| `DependencyInventory` | package key to the set of resolved versions, plus the inputs examined | no blank ecosystem, name, version or manifest; no empty version set | `DependencyInventory.java:37` |
-| `DependencyGraph` | paths from the roots along directed dependency edges | no blank node IDs; every root has an adjacency entry | `DependencyGraph.java:40` |
+| `DependencyInventory` | package key to the set of resolved versions, plus the inputs examined | no blank ecosystem, name, version or manifest; no empty version set | `DependencyInventory.java:38` |
+| `DependencyGraph` | paths from the roots along directed dependency edges | no blank node IDs; every root has an adjacency entry | `DependencyGraph.java:41` |
 | `AdvisoryRegistry` | latest advisory evidence for each ID | each key equals the advisory's ID; no null entries | `AdvisoryRegistry.java:20` |
-| `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:46` |
-| `ReleaseHistory` | releases in staging order with an active release and a rollback target | names unique and nonblank; active is in the list; the rollback target is before the active release | `ReleaseHistory.java:30` |
+| `ProjectSecurityState` | latest scan, scan time and health of one project | project path is absolute and normalized; the scan belongs to the project | `ProjectSecurityState.java:47` |
+| `ReleaseHistory` | releases in staging order with an active release and a rollback target | names unique and nonblank; active is in the list; the rollback target is before the active release | `ReleaseHistory.java:31` |
 | `LlmPatch` | source replacements, model, upgrade and test evidence | nonblank identifiers, one to five allowed source paths, and up to 64 KiB of UTF-8 content | `LlmPatch.checkRep` |
 | `CommandContext` | evidence and actions for one decision, plus the release transaction during staging | approved dependencies are affected, evidence is nonnull, and promotion has a complete clean scan | `CommandContext.java` |
 | `ProjectAgentWorker` | current project health and a queue of pending decisions | absolute normalized project and at most 256 entries, each with one input for that project | `ProjectAgentWorker.java` |
 | `DecisionLog` | all decisions published in the run, in order | normalized absolute file path with a parent and no null decision entries | `DecisionLog.java` |
 
-`Engine.Policy` (`Engine.java:186`) also has its own AF, RI and
-`checkRep()` (`Engine.java:189`): rule names are unique and nonblank, conditions are
+`Engine.Policy` (`Engine.java:188`) also has its own AF, RI and
+`checkRep()` (`Engine.java:191`): rule names are unique and nonblank, conditions are
 nonnull and action lists are nonempty. `Engine.Event` has a validity check
 (`Engine.java:56`) as its RI.
 
@@ -274,10 +274,10 @@ How `checkRep()` is used:
   each instance operation exposed to callers. The tests run with `-ea`, so a broken invariant
   raises `AssertionError`.
 - Mutating methods use `try { ... } finally { assert checkRep(); }` so the invariant is
-  checked on every exit path, including exceptions (`ReleaseHistory.java:42` to `91`,
-  `ProjectSecurityState.java:59`).
+  checked on every exit path, including exceptions (`ReleaseHistory.java:44` to `91`,
+  `ProjectSecurityState.java:60`).
 - Constructors of the immutable graph also throw `IllegalArgumentException` if
-  `checkRep()` fails (`DependencyGraph.java:36`), so a bad graph cannot be built even
+  `checkRep()` fails (`DependencyGraph.java:37`), so a bad graph cannot be built even
   without `-ea`.
 
 Why it satisfies the concept: the AF says what the representation means, the RI says
@@ -297,7 +297,7 @@ that the ADT is unchanged. It then tries to modify what comes out and expects
 | Class | Test | What it shows |
 |---|---|---|
 | `Advisory`, `ScanEvent`, `Decision`, `FindingPath`, `WebhookAlert` | `ModelTest.java:43` | inputs are copied; every returned list rejects `clear()` |
-| `DependencyGraph` | `DependencyGraphTest.java:42` | nodes, adjacency lists and roots are copied; the returned path is immutable |
+| `DependencyGraph` | `DependencyGraphTest.java:44` | nodes, adjacency lists and roots are copied; the returned path is immutable |
 | `DependencyInventory` | `ModelTest.java:25` | returned maps and sets are immutable snapshots |
 | `ReleaseHistory` | `ModelTest.java:108` | `releases()` snapshot is immutable and does not follow later changes |
 | `LlmPatch` | `LlmPatchTest` | constructor and accessor preserve an immutable snapshot of the source map |
@@ -320,9 +320,9 @@ Where:
 - Generation: `scripts/build-core.sh` runs ANTLR with `-visitor -no-listener` into
   `core/build/generated`.
 - AST builder: `Engine.Builder` extends `GuardPolicyBaseVisitor<Expr>`
-  (`Engine.java:384`). Methods: `visitExpression`, `visitOrExpr`, `visitAndExpr`,
+  (`Engine.java:388`). Methods: `visitExpression`, `visitOrExpr`, `visitAndExpr`,
   `visitUnaryExpr`, `visitComparison`.
-- Recovery: `Engine.parseRecovering` (`Engine.java:295`).
+- Recovery: `Engine.parseRecovering` (`Engine.java:298`).
 
 How the grammar encodes precedence: `NOT` binds tighter than `AND`, which binds tighter
 than `OR`, because `orExpr` contains `andExpr` and `andExpr` contains `unaryExpr`.
@@ -335,7 +335,7 @@ does the same with `And`, and `visitUnaryExpr` returns `Not`, the inner expressi
 `Compare`. `visitComparison` also does the semantic checks that the grammar cannot do:
 the field must be in `SCHEMA`, the literal type must match the field type, text and
 boolean fields allow only `==` and `!=`, and score literals must be in range.
-`buildRule` (`Engine.java:343`) checks that each action name is in `Engine.Action`.
+`buildRule` (`Engine.java:347`) checks that each action name is in `Engine.Action`.
 
 How recovery works. `parseRecovering` does not hand the whole file to one parser:
 
@@ -351,9 +351,9 @@ How recovery works. `parseRecovering` does not hand the whole file to one parser
    caught and becomes a diagnostic with the line and column of the rule.
 6. Valid rules are kept in source order. The result is `ParseResult(policy, errors)`.
 
-So one broken rule costs only that rule. `Engine.parse` (`Engine.java:254`) is the strict
+So one broken rule costs only that rule. `Engine.parse` (`Engine.java:256`) is the strict
 variant: it throws if there is any diagnostic. The agent uses the recovering variant
-(`AgentMain.java:48`) and refuses sandbox changes while diagnostics exist
+(`AgentMain.java:49`) and refuses sandbox changes while diagnostics exist
 (`CommandContext.stage`, `CommandContext.java:105`).
 
 Tests: `EngineRecoveryTest.java:19, 34, 40, 48`. Example policy: `core/deployment.guard`.
@@ -368,8 +368,8 @@ Message passing:
 |---|---|---|---|
 | `ArrayBlockingQueue<Work>` of capacity 256 (`ProjectAgentWorker.java:21`) | webhook handler threads, timer thread, in-process callers | the single worker thread of that project | `Work` holding a `ScanRequest` or a `ScanEvent`, and a future |
 | `CompletableFuture<Decision>` inside `Work` | the worker | the caller of `scanNow`, `webhook` or `submit` | the `Decision`. `enqueue` returns `result.copy()` so the caller cannot complete it |
-| Python subprocess pipes (`PythonTools.PythonRelease`, `PythonTools.java:192`) | the worker | the Python release session | one JSON line for each command and each reply |
-| Scan output file (`PythonTools.invoke`, `PythonTools.java:158`) | Python scanner | the worker | one JSON document |
+| Python subprocess pipes (`PythonTools.PythonRelease`, `PythonTools.java:194`) | the worker | the Python release session | one JSON line for each command and each reply |
+| Scan output file (`PythonTools.invoke`, `PythonTools.java:160`) | Python scanner | the worker | one JSON document |
 
 All messages are immutable records, so sending one does not share mutable state. The queue
 is the only way work reaches a project's worker, so work for one project is processed one
@@ -395,7 +395,7 @@ decision count).
 
 ## 11. Thread safety and race-condition arguments
 
-Threads in a running agent: one worker thread for each project (`AgentSupervisor.java:55`,
+Threads in a running agent: one worker thread for each project (`AgentSupervisor.java:56`,
 fixed pool), one scheduler thread, two HTTP handler threads in `WebhookServer`, and the
 caller threads that use the public methods of `AgentSupervisor`.
 
@@ -500,7 +500,7 @@ How the data is executed:
    without these fields receives defaults that keep its meaning. The repair
    flags `major_upgrade`, `llm_available`, `llm_patch`, `llm_patch_verified`
    and `llm_patch_approved` default to false.
-2. `Policy.evaluate` (`Engine.java:207`) walks each rule's tree with `Expr.test` and
+2. `Policy.evaluate` (`Engine.java:209`) walks each rule's tree with `Expr.test` and
    collects the actions of matching rules in source order, without duplicates.
 3. `Policy.evaluate` then applies conflict resolution (deny overrides): `stage_patch` is
    removed unless the dependency is affected, a patch exists and the scan is complete;
@@ -577,8 +577,9 @@ verify exactly-once dispatch for concurrent duplicates within the recent alert c
 
 1. Historical test-first order cannot be shown from commits `ff5569e` and `92963c8`,
    which included both code and tests.
-2. Git flow: pull requests exist, but none has a peer review yet, and all commits up to
-   13 December 2026 have one author (section 13).
+2. Git flow: pull requests 1 to 11 were merged without a peer review, and all commits up to
+   13 December 2026 have one author. Peer review started with pull request 12: Shahzaib Ahmad
+   left four comments, which were fixed, and Danyal Khalid approved and merged it (section 13).
 3. `Engine.Event` stores `Map<String, Object>`. The types are checked at construction
    (`Engine.java:56`) but not by the compiler.
 4. `DecisionLog.append` rewrites the current JSON array atomically, so readers never see a
