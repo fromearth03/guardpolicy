@@ -13,6 +13,7 @@ public record Finding(Dependency dependency, Advisory advisory) {
      * @param dependency nonnull dependency
      * @param advisory nonnull evidence
      * @throws NullPointerException if either component is null
+     * Precondition: dependency and advisory are nonnull.
      * Postcondition: the finding identifies the exact affected version.
      */
     public Finding {

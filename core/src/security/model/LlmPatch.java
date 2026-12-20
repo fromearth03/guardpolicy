@@ -38,6 +38,7 @@ public record LlmPatch(String packageName, String fromVersion, String toVersion,
      * @param verified isolated test and scan outcome
      * @param testOutput nonnull initial test output
      * @throws IllegalArgumentException if the identifiers, output or file set are invalid
+     * Precondition: identifiers are nonblank, testOutput is nonnull and files are permitted source paths within the caps.
      * Postcondition: modifying the supplied map cannot affect the patch.
      */
     public LlmPatch {
@@ -88,16 +89,22 @@ public record LlmPatch(String packageName, String fromVersion, String toVersion,
      */
     @Override public Map<String, String> files() {
         assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
-        return Map.copyOf(files);
+        var copy = Map.copyOf(files);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        return copy;
     }
 
     /**
      * Copies this proposal with its isolated verification outcome.
      * @param passed whether the isolated retest and complete candidate scan passed
      * @return immutable proposal with the supplied verification outcome
+     * Precondition: the proposal was retested in isolation.
      * Postcondition: the original proposal is unchanged.
      */
     public LlmPatch withVerification(boolean passed) {
-        return new LlmPatch(packageName, fromVersion, toVersion, model, files, passed, testOutput);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        var updated = new LlmPatch(packageName, fromVersion, toVersion, model, files, passed, testOutput);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        return updated;
     }
 }

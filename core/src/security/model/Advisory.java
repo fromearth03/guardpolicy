@@ -28,6 +28,7 @@ public record Advisory(String id, String cve, List<String> aliases, Double cvss,
      * @param fixedVersions nonnull list of fix versions
      * @throws IllegalArgumentException for invalid IDs or scores
      * @throws NullPointerException if either list or an element is null
+     * Precondition: id is valid, scores are null or in range, and both lists and their elements are nonnull.
      * Postcondition: later edits to the inputs cannot change the advisory.
      */
     public Advisory {

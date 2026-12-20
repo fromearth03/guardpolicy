@@ -2,7 +2,7 @@
 
 ## Current state, 14 December 2026
 
-- 82 JUnit tests and 139 Python tests pass. The `Dependency security` workflow runs them on
+- 84 JUnit tests and 139 Python tests pass. The `Dependency security` workflow runs them on
   each pull request.
 - The live demo received real GitHub webhooks and deployed five releases. It also rolled one
   release back after a failed check.

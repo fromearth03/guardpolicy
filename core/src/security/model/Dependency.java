@@ -24,6 +24,7 @@ public record Dependency(String ecosystem, String name, String version) {
     /**
      * Returns the package identity across versions.
      * @return immutable ecosystem and name
+     * Precondition: none.
      * Postcondition: this dependency is unchanged.
      */
     public PackageKey packageKey() { return new PackageKey(ecosystem, name); }
