@@ -18,6 +18,7 @@ public final class ReleaseHistory {
      * Starts a history from an observed active release.
      * @param baseline nonblank current release name
      * @throws IllegalArgumentException if baseline is null or blank
+     * Precondition: baseline is nonnull and nonblank.
      * Postcondition: the baseline is active and history contains one release.
      */
     public ReleaseHistory(String baseline) {
@@ -37,6 +38,7 @@ public final class ReleaseHistory {
      * Records a fresh candidate.
      * @param name nonblank release name absent from history
      * @throws IllegalArgumentException if name is blank, null or already present
+     * Precondition: name is nonnull, nonblank and absent from history.
      * Postcondition: candidate is appended and active remains the same.
      */
     public synchronized void stage(String name) {
@@ -52,6 +54,7 @@ public final class ReleaseHistory {
      * Records activation after the release tool changes the pointer.
      * @param candidate previously staged release after the current active release
      * @throws IllegalStateException if there is an uncommitted activation or the candidate is out of order
+     * Precondition: no activation is in progress and candidate was staged after the active release.
      * Postcondition: candidate is active and the prior release is available for rollback.
      */
     public synchronized void activate(String candidate) {
@@ -67,6 +70,7 @@ public final class ReleaseHistory {
     /**
      * Records successful post-activation verification.
      * @throws IllegalStateException if no activation is in progress
+     * Precondition: an activation is in progress.
      * Postcondition: the active release is finalized.
      */
     public synchronized void commit() {
@@ -80,6 +84,7 @@ public final class ReleaseHistory {
     /**
      * Records reactivation of the prior release.
      * @throws IllegalStateException if no activation is in progress
+     * Precondition: an activation is in progress.
      * Postcondition: the prior release is active and staging order is preserved.
      */
     public synchronized void rollback() {
@@ -94,6 +99,7 @@ public final class ReleaseHistory {
     /**
      * Returns the release that is currently active.
      * @return active release name
+     * Precondition: none.
      * Postcondition: the history is unchanged.
      */
     public synchronized String active() {
@@ -106,6 +112,7 @@ public final class ReleaseHistory {
     /**
      * Returns all known releases in staging order.
      * @return immutable staging order
+     * Precondition: none.
      * Postcondition: the history is unchanged.
      */
     public synchronized List<String> releases() {

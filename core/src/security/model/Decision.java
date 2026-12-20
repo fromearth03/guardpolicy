@@ -41,6 +41,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param llmAttempts model request outcomes
      * @param llmPatchApproved approval of the published patch head
      * @throws NullPointerException if any list or its element is null
+     * Precondition: every list and list element is nonnull, except that llmAttempts may be null.
      * Postcondition: later input edits cannot change the decision.
      */
     public Decision {
@@ -66,6 +67,8 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param deployHooks live command outcomes
      * @param sourceFix source fix outcome, or null
      * @param sourceReview imported source review, or null
+     * Precondition: every list and list element is nonnull.
+     * Postcondition: later edits to the supplied collections cannot change this decision.
      */
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
                     List<String> matchedRules, List<String> actions, List<String> suppressed,
@@ -86,6 +89,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param suppressed skipped actions and diagnostics
      * @param paths finding and path pairs
      * @param activeRelease confirmed active release, or null
+     * Precondition: every list and list element is nonnull.
      * Postcondition: the decision has an empty live hook history.
      */
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
@@ -106,6 +110,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
      * @param paths finding and path pairs
      * @param activeRelease confirmed active release, or null
      * @param deployHooks live command outcomes
+     * Precondition: every list and list element is nonnull.
      * Postcondition: the decision has no source fix outcome.
      */
     public Decision(String project, ScanEvent.Source source, String timestamp, String status,
@@ -181,6 +186,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
          * @param advisoryId advisory identifier
          * @param path nonnull chain, empty if unavailable
          * @throws NullPointerException if the path or one of its elements is null
+         * Precondition: path and its elements are nonnull.
          * Postcondition: input edits cannot change captured evidence.
          */
         public FindingPath { path = List.copyOf(path); }

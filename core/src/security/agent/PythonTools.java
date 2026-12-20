@@ -26,6 +26,7 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
      * @param root repository directory containing agent/__main__.py
      * @param sandboxes normalized absolute opted-in sandbox paths
      * @throws NullPointerException if an input or sandbox path is null
+     * Precondition: root, sandboxes and every sandbox path are nonnull; sandbox paths are absolute and normalized.
      * Postcondition: modifications to the input set cannot change the configuration.
      */
     public PythonTools(Path root, Set<Path> sandboxes) {
@@ -37,6 +38,7 @@ public final class PythonTools implements AdvisorySource, RemediationTool {
      * @param root repository directory containing agent/__main__.py
      * @param sandboxes normalized absolute opted-in sandbox paths
      * @param live whether Java supplies release checks and publishes active scan reports
+     * Precondition: root, sandboxes and every sandbox path are nonnull; sandbox paths are absolute and normalized.
      * Postcondition: modifications to the input set cannot change the configuration.
      */
     public PythonTools(Path root, Set<Path> sandboxes, boolean live) {

@@ -35,6 +35,7 @@ public final class ProjectSecurityState {
      * @param project nonnull absolute project path
      * @throws IllegalArgumentException if project is relative
      * @throws NullPointerException if project is null
+     * Precondition: project is nonnull and absolute.
      * Postcondition: no scan has been observed.
      */
     public ProjectSecurityState(Path project) {
@@ -69,6 +70,7 @@ public final class ProjectSecurityState {
 
     /**
      * Marks the project as no longer being scanned.
+     * Precondition: none.
      * Postcondition: health is FAILED for the rest of this object's lifetime.
      */
     public synchronized void fail() {
@@ -80,6 +82,7 @@ public final class ProjectSecurityState {
     /**
      * Returns the most recent accepted scan.
      * @return latest immutable observation if present
+     * Precondition: none.
      * Postcondition: the project is unchanged.
      */
     public synchronized Optional<ScanEvent> latest() {
@@ -93,6 +96,7 @@ public final class ProjectSecurityState {
      * Derives health from the failure flag and the latest scan: FAILED after a crash, UNKNOWN without
      * a scan, INCOMPLETE for an incomplete scan, FINDINGS for a complete scan with findings, otherwise CLEAN.
      * @return current security health
+     * Precondition: none.
      * Postcondition: the project is unchanged.
      */
     public synchronized Health health() {

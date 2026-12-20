@@ -20,6 +20,7 @@ public final class DependencyInventory {
      * @param manifests nonnull collection of nonblank manifest paths
      * @throws NullPointerException if the inputs or their elements are null
      * @throws IllegalArgumentException if a manifest path is blank
+     * Precondition: both collections and their elements are nonnull, and manifest paths are nonblank.
      * Postcondition: duplicate rows are collapsed and distinct versions remain.
      */
     public DependencyInventory(Collection<Dependency> dependencies, Collection<String> manifests) {
@@ -46,6 +47,7 @@ public final class DependencyInventory {
      * @param dependency nonnull exact package version
      * @return whether that exact version was resolved
      * @throws NullPointerException if dependency is null
+     * Precondition: dependency is nonnull.
      * Postcondition: inventory is unchanged.
      */
     public boolean contains(Dependency dependency) {
@@ -58,6 +60,7 @@ public final class DependencyInventory {
     /**
      * Returns the resolved versions grouped by package.
      * @return a deeply immutable package-to-versions view
+     * Precondition: none.
      * Postcondition: the inventory is unchanged.
      */
     public Map<Dependency.PackageKey, Set<String>> versions() {
@@ -70,6 +73,7 @@ public final class DependencyInventory {
     /**
      * Returns the manifests that were examined.
      * @return an immutable set of scanned input paths
+     * Precondition: none.
      * Postcondition: the inventory is unchanged.
      */
     public Set<String> manifests() {

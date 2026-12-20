@@ -21,6 +21,7 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
      * @param number positive Dependabot alert number, or null when absent
      * @throws NullPointerException if any component or identifier is null
      * @throws IllegalArgumentException if the package or identifier list is empty or the number is invalid
+     * Precondition: ecosystem is nonnull, packageName is nonblank, advisoryIds is nonempty and number is null or positive.
      * Postcondition: inputs cannot alter captured identity.
      */
     public WebhookAlert {
@@ -37,6 +38,7 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
      * @param ecosystem nonnull ecosystem
      * @param packageName nonblank package name
      * @param advisoryIds nonempty list of identifiers
+     * Precondition: ecosystem is nonnull, packageName is nonblank and advisoryIds is nonempty.
      * Postcondition: inputs cannot alter captured identity.
      */
     public WebhookAlert(String ecosystem, String packageName, List<String> advisoryIds) {
@@ -55,6 +57,7 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
      * @param finding nonnull live finding
      * @return whether ecosystem, normalized package and an identifier match
      * @throws NullPointerException if finding is null
+     * Precondition: finding is nonnull.
      * Postcondition: alert and finding are unchanged.
      */
     public boolean matches(Finding finding) {
