@@ -58,6 +58,7 @@ public final class Engine {
          * @param values complete typed telemetry
          * @throws NullPointerException if values, its keys or values are null
          * @throws IllegalArgumentException if the telemetry is invalid
+         * Precondition: values and its keys and values are nonnull, and every field matches the event schema.
          * Postcondition: subsequent changes to the supplied map cannot affect evaluation.
          */
         public Event {
@@ -171,6 +172,7 @@ public final class Engine {
          * @param actions deduplicated permitted actions
          * @param suppressed suppression reasons
          * @throws NullPointerException if any input list or element is null
+         * Precondition: every list and list element is nonnull.
          * Postcondition: subsequent edits to the inputs cannot alter the result.
          */
         public Result {
@@ -280,6 +282,7 @@ public final class Engine {
      * @return immutable policy with a complete AST
      * @throws IllegalArgumentException for syntax or semantic errors
      * @throws NullPointerException for null source
+     * Precondition: source is nonnull.
      * Postcondition: no application actions have been performed.
      */
     public static Policy parse(String source) {
@@ -301,6 +304,7 @@ public final class Engine {
          * @param policy immutable parsed policy
          * @param errors nonnull diagnostics in source order
          * @throws NullPointerException if policy, errors or a diagnostic is null
+         * Precondition: policy, errors and every diagnostic are nonnull.
          * Postcondition: subsequent edits to the input diagnostics cannot change this result.
          */
         public ParseResult { Objects.requireNonNull(policy); errors = List.copyOf(errors); }

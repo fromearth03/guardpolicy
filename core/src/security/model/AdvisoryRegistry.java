@@ -14,7 +14,7 @@ public final class AdvisoryRegistry {
     private final Map<String, Advisory> advisories = new HashMap<>();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
-    /** Constructs an empty registry. Postcondition: no IDs are registered. */
+    /** Constructs an empty registry. Precondition: none. Postcondition: no IDs are registered. */
     public AdvisoryRegistry() { assert checkRep(); }
 
     private boolean checkRep() {
@@ -26,6 +26,7 @@ public final class AdvisoryRegistry {
      * Records all supplied evidence in one write transaction.
      * @param observations nonnull collection of nonnull advisories, stable during the call
      * @throws NullPointerException if the collection or an advisory is null
+     * Precondition: observations and every element are nonnull, and the collection is stable during the call.
      * Postcondition: each ID has the last evidence for that ID in the batch.
      */
     public void registerAll(Collection<Advisory> observations) {
@@ -41,6 +42,7 @@ public final class AdvisoryRegistry {
     /**
      * Copies the registry under the read lock.
      * @return immutable point-in-time snapshot keyed by advisory ID
+     * Precondition: none.
      * Postcondition: the registry is unchanged.
      */
     public Map<String, Advisory> snapshot() {

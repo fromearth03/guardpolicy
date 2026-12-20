@@ -37,6 +37,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @throws IOException if the log cannot be created
      * @throws IllegalArgumentException if projects are empty, duplicate or unnormalized
      * @throws NullPointerException if required input is null
+     * Precondition: projects are nonempty, distinct, absolute and normalized; policy and scanner are nonnull; logFile is unused.
      * Postcondition: all workers can accept scans and scheduling is initially idle.
      */
     public AgentSupervisor(Collection<Path> projects, Engine.ParseResult policy, AdvisorySource scanner,
@@ -54,6 +55,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @param logFile unused path for this run's decision log
      * @param hook optional operator-owned live commands for sandbox projects
      * @throws IOException if the decision log cannot be created
+     * Precondition: projects are nonempty, distinct, absolute and normalized; policy and scanner are nonnull; a hook requires an updater.
      * Postcondition: all workers can accept scans and scheduling is initially idle.
      */
     public AgentSupervisor(Collection<Path> projects, Engine.ParseResult policy, AdvisorySource scanner,
@@ -71,6 +73,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @param logFile unused path for this run's decision log
      * @param hook optional operator-owned live commands for sandbox projects
      * @throws IOException if the decision log cannot be created
+     * Precondition: projects are nonempty, distinct, absolute and normalized; policy and scanner are nonnull; a hook requires an updater.
      * Postcondition: all workers can accept scans and scheduling is initially idle.
      */
     public AgentSupervisor(Collection<Path> projects, Supplier<Engine.ParseResult> policy, AdvisorySource scanner,
@@ -103,6 +106,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @throws IllegalArgumentException if interval is invalid
      * @throws IllegalStateException if already started or closed
      * @throws NullPointerException if interval is null
+     * Precondition: interval is nonnull and a positive whole number of seconds; scheduling has not started and the supervisor is open.
      * Postcondition: at most one timer-triggered scan per project is outstanding.
      */
     public synchronized void startSchedule(Duration interval) {
@@ -115,6 +119,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @param initialDelay nonnegative whole seconds before the first scheduled scan
      * @throws IllegalArgumentException if either duration is invalid
      * @throws IllegalStateException if already started or closed
+     * Precondition: interval and initialDelay are nonnull whole seconds, interval is positive and initialDelay is nonnegative; scheduling has not started and the supervisor is open.
      * Postcondition: at most one timer-triggered scan per project is outstanding.
      */
     public synchronized void startSchedule(Duration interval, Duration initialDelay) {
@@ -144,6 +149,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @return completion after the decision is recorded
      * @throws IllegalArgumentException if the project is unconfigured
      * @throws RejectedExecutionException if the queue is full or closed
+     * Precondition: project is configured and its queue is open with free space.
      * Postcondition: accepted requests are visible to the worker.
      */
     public synchronized CompletableFuture<Decision> scanNow(Path project) {
@@ -157,6 +163,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @return completion after the decision is written
      * @throws IllegalArgumentException if project is unconfigured or alert is missing
      * @throws RejectedExecutionException if the queue is full or closed
+     * Precondition: project is configured, alert is nonnull, the caller has verified the alert, and the queue is open with free space.
      * Postcondition: accepted requests can wake an idle worker immediately.
      */
     public synchronized CompletableFuture<Decision> webhook(Path project, WebhookAlert alert) {
@@ -181,6 +188,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @throws IllegalArgumentException if the project is unconfigured
      * @throws RejectedExecutionException if the queue is full or closed
      * @throws NullPointerException if observation is null
+     * Precondition: observation is nonnull, its project is configured, and the queue is open with free space.
      * Postcondition: accepted observations enter the same queue as scheduled and webhook scans.
      */
     public synchronized CompletableFuture<Decision> submit(ScanEvent observation) {
@@ -192,6 +200,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @param project watched normalized absolute path
      * @return last observed security health
      * @throws IllegalArgumentException if project is unconfigured
+     * Precondition: project is configured.
      * Postcondition: worker state is unchanged.
      */
     public ProjectSecurityState.Health health(Path project) { return configuredWorker(project).health(); }
@@ -199,6 +208,7 @@ public final class AgentSupervisor implements AutoCloseable {
     /**
      * Returns the advisory evidence shared by all workers.
      * @return immutable shared advisory snapshot
+     * Precondition: none.
      * Postcondition: the registry is unchanged.
      */
     public Map<String, Advisory> advisories() { return registry.snapshot(); }
@@ -206,6 +216,7 @@ public final class AgentSupervisor implements AutoCloseable {
     /**
      * Counts the decisions written to the log in this run.
      * @return count of decisions published in this run
+     * Precondition: none.
      * Postcondition: the log is unchanged.
      */
     public int completed() { return log.size(); }
@@ -213,6 +224,7 @@ public final class AgentSupervisor implements AutoCloseable {
     /**
      * Reports a crash that stopped the scans of any project.
      * @return copy of a future that completes exceptionally with the Error that ended a worker
+     * Precondition: none.
      * Postcondition: completing the returned future has no effect on the supervisor.
      */
     public CompletableFuture<Void> failure() { return failure.copy(); }

@@ -16,6 +16,7 @@ public record WorkflowRun(String repository, long id, String commit) {
      * @param commit nonnull full Git SHA
      * @throws IllegalArgumentException if the identity is malformed
      * @throws NullPointerException if a required value is null
+     * Precondition: repository is a lowercase owner/name, id is positive and commit is a full Git SHA.
      */
     public WorkflowRun {
         if (!Objects.requireNonNull(repository).matches("[a-z0-9-]+/[a-z0-9_.-]+")

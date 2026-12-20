@@ -25,6 +25,7 @@ public final class DependencyGraph {
      * @param roots nonnull ordered project or manifest root IDs with outgoing edge lists
      * @throws NullPointerException if any input collection, key, or value is null
      * @throws IllegalArgumentException if a node ID is blank or a root has no adjacency entry
+     * Precondition: all collections and their elements are nonnull, node IDs are nonblank and every root has an adjacency entry.
      * Postcondition: later edits to any supplied map or adjacency list have no effect.
      */
     public DependencyGraph(Map<String, Dependency> nodes, Map<String, List<String>> edges, List<String> roots) {

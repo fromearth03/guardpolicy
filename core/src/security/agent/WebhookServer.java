@@ -46,6 +46,7 @@ public final class WebhookServer implements AutoCloseable {
      * @throws IOException if the socket cannot be bound
      * @throws IllegalArgumentException if the secret is too short or no repositories are configured
      * @throws NullPointerException if a required argument is null
+     * Precondition: port is zero or a valid free port, secret has at least 32 bytes, repositories are nonempty and supervisor is running.
      * Postcondition: signature-verified deliveries may enqueue scans.
      */
     public WebhookServer(int port, byte[] secret, Map<String, Path> repositories, AgentSupervisor supervisor)
@@ -62,6 +63,7 @@ public final class WebhookServer implements AutoCloseable {
      * @param supervisor running agent supervisor
      * @throws IOException if the socket cannot be bound
      * @throws IllegalArgumentException if the secret is too short or no repositories are configured
+     * Precondition: address is local, port is zero or a valid free port, secret has at least 32 bytes, repositories are nonempty and supervisor is running.
      * Postcondition: signature-verified deliveries may enqueue scans.
      */
     public WebhookServer(String address, int port, byte[] secret, Map<String, Path> repositories,
@@ -79,6 +81,7 @@ public final class WebhookServer implements AutoCloseable {
      * @param supervisor running agent supervisor
      * @param policyValidation whether to expose policy validation to loopback in the same container
      * @throws IOException if the socket cannot be bound
+     * Precondition: address is local, port is zero or a valid free port, secret and repositories are nonnull and supervisor is running.
      * Postcondition: deliveries require a signature with the current secret.
      */
     public WebhookServer(String address, int port, Supplier<byte[]> secret, Map<String, Path> repositories,
@@ -123,6 +126,7 @@ public final class WebhookServer implements AutoCloseable {
     /**
      * Returns the port the listener is bound to.
      * @return bound TCP port
+     * Precondition: none.
      * Postcondition: the server state is unchanged.
      */
     public int port() { return server.getAddress().getPort(); }
