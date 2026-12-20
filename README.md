@@ -80,7 +80,8 @@ python3 -m unittest discover -s tests
 ## Team
 
 Semester project for SE-314 Software Construction:
-[Ali Akbar](https://github.com/fromearth03), [Danyal Khalid](https://github.com/d-khalid) and
-[Shahzaib Ahmad](https://github.com/ShahzaibAhmad05).
+[Ali Akbar](https://github.com/fromearth03), [Danyal Khalid](https://github.com/d-khalid),
+[Shahzaib Ahmad](https://github.com/ShahzaibAhmad05) and
+[Muhammad Safiullah](https://github.com/MSafiullah02).
 
 The third-party licenses are in `core/lib`.
