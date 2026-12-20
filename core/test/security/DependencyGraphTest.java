@@ -8,7 +8,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /*
  * Testing strategy: empty roots, target at root, direct versus transitive exact version,
  * insufficient depth versus exact bound, unrelated target, self-cycle and longer cycle,
- * shorter revisits, depth bounds -1/0/128/129, mutable maps and nested adjacency inputs.
+ * disconnected cycle with no path, multi-root fallback and backtracking, shorter revisits,
+ * depth bounds -1/0/127/128/129, metadata-only intermediate omission, null target, and
+ * mutable maps and nested adjacency inputs.
  */
 class DependencyGraphTest {
     private static final Dependency DIRECT = new Dependency("npm", "direct", "1");
@@ -54,5 +56,46 @@ class DependencyGraphTest {
         var path = graph.pathTo(TRANSITIVE, 2);
         assertEquals(List.of(DIRECT, TRANSITIVE), path);
         assertThrows(UnsupportedOperationException.class, path::clear);
+    }
+
+    @Test void cycleWithoutPathAndMultiRootFallbackSearch() {
+        var decoyA = new Dependency("npm", "decoy-a", "1");
+        var decoyB = new Dependency("npm", "decoy-b", "1");
+        var cycleOnly = new DependencyGraph(
+            Map.of("a", decoyA, "b", decoyB, "isolated", TRANSITIVE),
+            Map.of("rootA", List.of("a"), "a", List.of("b"), "b", List.of("a")),
+            List.of("rootA"));
+        assertTrue(cycleOnly.pathTo(TRANSITIVE, DependencyGraph.MAX_DEPTH).isEmpty());
+
+        var multiRoot = new DependencyGraph(
+            Map.of("a", decoyA, "b", decoyB, "shared", DIRECT, "target", TRANSITIVE),
+            Map.of(
+                "rootA", List.of("a"),
+                "a", List.of("b", "shared"),
+                "b", List.of("a"),
+                "rootB", List.of("shared"),
+                "shared", List.of("target")),
+            List.of("rootA", "rootB"));
+        assertTrue(multiRoot.pathTo(TRANSITIVE, 1).isEmpty());
+        assertEquals(List.of(DIRECT, TRANSITIVE), multiRoot.pathTo(TRANSITIVE, 2));
+    }
+
+    @Test void maxDepthChainBoundaryAndNullTarget() {
+        var mid = new Dependency("npm", "mid", "1");
+        var edges = new HashMap<String, List<String>>();
+        for (int i = 0; i <= DependencyGraph.MAX_DEPTH; i++) {
+            edges.put("n" + i, List.of("n" + (i + 1)));
+        }
+        var graph = new DependencyGraph(
+            Map.of(
+                "n1", mid,
+                "n" + DependencyGraph.MAX_DEPTH, DIRECT,
+                "n" + (DependencyGraph.MAX_DEPTH + 1), TRANSITIVE),
+            edges,
+            List.of("n0"));
+        assertTrue(graph.pathTo(DIRECT, DependencyGraph.MAX_DEPTH - 1).isEmpty());
+        assertEquals(List.of(mid, DIRECT), graph.pathTo(DIRECT, DependencyGraph.MAX_DEPTH));
+        assertTrue(graph.pathTo(TRANSITIVE, DependencyGraph.MAX_DEPTH).isEmpty());
+        assertThrows(NullPointerException.class, () -> graph.pathTo(null, 0));
     }
 }
