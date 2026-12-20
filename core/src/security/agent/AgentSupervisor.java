@@ -106,7 +106,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @throws IllegalArgumentException if interval is invalid
      * @throws IllegalStateException if already started or closed
      * @throws NullPointerException if interval is null
-     * Precondition: interval is a positive whole number of seconds; scheduling has not started and the supervisor is open.
+     * Precondition: interval is nonnull and a positive whole number of seconds; scheduling has not started and the supervisor is open.
      * Postcondition: at most one timer-triggered scan per project is outstanding.
      */
     public synchronized void startSchedule(Duration interval) {
@@ -119,7 +119,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @param initialDelay nonnegative whole seconds before the first scheduled scan
      * @throws IllegalArgumentException if either duration is invalid
      * @throws IllegalStateException if already started or closed
-     * Precondition: interval is positive, initialDelay is nonnegative and both are whole seconds; scheduling has not started and the supervisor is open.
+     * Precondition: interval and initialDelay are nonnull whole seconds, interval is positive and initialDelay is nonnegative; scheduling has not started and the supervisor is open.
      * Postcondition: at most one timer-triggered scan per project is outstanding.
      */
     public synchronized void startSchedule(Duration interval, Duration initialDelay) {
@@ -163,7 +163,7 @@ public final class AgentSupervisor implements AutoCloseable {
      * @return completion after the decision is written
      * @throws IllegalArgumentException if project is unconfigured or alert is missing
      * @throws RejectedExecutionException if the queue is full or closed
-     * Precondition: project is configured, alert is verified and nonnull, and the queue is open with free space.
+     * Precondition: project is configured, alert is nonnull, the caller has verified the alert, and the queue is open with free space.
      * Postcondition: accepted requests can wake an idle worker immediately.
      */
     public synchronized CompletableFuture<Decision> webhook(Path project, WebhookAlert alert) {

@@ -38,7 +38,7 @@ public final class ReleaseHistory {
      * Records a fresh candidate.
      * @param name nonblank release name absent from history
      * @throws IllegalArgumentException if name is blank, null or already present
-     * Precondition: name is nonblank and absent from history.
+     * Precondition: name is nonnull, nonblank and absent from history.
      * Postcondition: candidate is appended and active remains the same.
      */
     public synchronized void stage(String name) {

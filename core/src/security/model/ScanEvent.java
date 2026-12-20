@@ -48,7 +48,9 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
      * @param sourceReview workflow evidence if and only if the source is SOURCE_REVIEW
      * @throws NullPointerException if a required input is null
      * @throws IllegalArgumentException if the project, alert, or finding contradicts the scan
-     * Precondition: project is absolute and normalized, alert and sourceReview match the source, and every finding is in the inventory.
+     * Precondition: required inputs are nonnull, project is absolute and normalized, and every finding is in the inventory;
+     * alert is nonnull exactly for WEBHOOK and sourceReview is nonnull exactly for SOURCE_REVIEW;
+     * a SOURCE_REVIEW event has no findings, no active release and complete is true; activeRelease is null or nonblank.
      * Postcondition: the observation cannot change after publication.
      */
     public ScanEvent {
