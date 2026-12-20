@@ -98,13 +98,13 @@ public record ScanEvent(Source source, Path project, List<Finding> findings, Ins
     /**
      * Returns the findings of this scan.
      * @return immutable list of scan findings
-     * Postcondition: the event is unchanged.
+     * Precondition: none. Postcondition: the event is unchanged.
      */
     @Override public List<Finding> findings() { return List.copyOf(findings); }
     /**
      * Returns the scanner and enrichment messages.
      * @return immutable list of scan diagnostics
-     * Postcondition: the event is unchanged.
+     * Precondition: none. Postcondition: the event is unchanged.
      */
     @Override public List<String> diagnostics() { return List.copyOf(diagnostics); }
 }

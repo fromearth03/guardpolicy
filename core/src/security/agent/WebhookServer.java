@@ -327,7 +327,7 @@ public final class WebhookServer implements AutoCloseable {
         }
     }
 
-    /** Stops accepting HTTP requests. Postcondition: the bound listener is closed. */
+    /** Stops accepting HTTP requests. Precondition: none. Postcondition: the bound listener is closed. */
     @Override public void close() {
         server.stop(0);
         threads.shutdownNow();

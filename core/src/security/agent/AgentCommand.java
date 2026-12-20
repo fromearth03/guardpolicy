@@ -50,31 +50,31 @@ sealed interface AgentCommand {
 
     /** Records the block on unsafe deployment. */
     record BlockDeployment() implements AgentCommand {
-        /** @param context current scan. Postcondition: deployment block is recorded. */
+        /** @param context current scan. Precondition: context is nonnull. Postcondition: deployment block is recorded. */
         @Override public void execute(CommandContext context) { context.record(Action.block_deployment); }
     }
 
     /** Publishes an alert in the decision log. */
     record Alert() implements AgentCommand {
-        /** @param context current scan. Postcondition: an alert is recorded. */
+        /** @param context current scan. Precondition: context is nonnull. Postcondition: an alert is recorded. */
         @Override public void execute(CommandContext context) { context.record(Action.alert); }
     }
 
     /** Publishes an urgent review request. */
     record UrgentReview() implements AgentCommand {
-        /** @param context current scan. Postcondition: urgent review is recorded. */
+        /** @param context current scan. Precondition: context is nonnull. Postcondition: urgent review is recorded. */
         @Override public void execute(CommandContext context) { context.record(Action.urgent_review); }
     }
 
     /** Records the policy request to isolate the affected project. */
     record Isolate() implements AgentCommand {
-        /** @param context current scan. Postcondition: an isolation request is recorded. */
+        /** @param context current scan. Precondition: context is nonnull. Postcondition: an isolation request is recorded. */
         @Override public void execute(CommandContext context) { context.record(Action.isolate); }
     }
 
     /** Publishes a manual review request. */
     record ManualReview() implements AgentCommand {
-        /** @param context current scan. Postcondition: manual review is recorded. */
+        /** @param context current scan. Precondition: context is nonnull. Postcondition: manual review is recorded. */
         @Override public void execute(CommandContext context) { context.record(Action.manual_review); }
     }
 
@@ -84,7 +84,7 @@ sealed interface AgentCommand {
          * @param context current scan with evaluated findings
          * @throws IOException if a release operation fails
          * @throws InterruptedException on cancellation
-         * Postcondition: a policy-approved candidate is checked or the reason for skipping is recorded.
+         * Precondition: context holds an evaluated scan. Postcondition: a policy-approved candidate is checked or the reason for skipping is recorded.
          */
         @Override public void execute(CommandContext context) throws IOException, InterruptedException {
             context.stage();
@@ -97,7 +97,7 @@ sealed interface AgentCommand {
          * @param context current candidate with an open verification transaction
          * @throws IOException if the activation cannot be completed
          * @throws InterruptedException on cancellation
-         * Postcondition: the candidate is committed or the baseline is restored on a failed check.
+         * Precondition: context has an open transaction. Postcondition: the candidate is committed or the baseline is restored on a failed check.
          */
         @Override public void execute(CommandContext context) throws IOException, InterruptedException {
             context.promote();
@@ -109,7 +109,7 @@ sealed interface AgentCommand {
         /**
          * @param context staged candidate with a failed isolated test
          * @throws InterruptedException on cancellation
-         * Postcondition: the attempt and any retest are recorded, with the baseline still active.
+         * Precondition: a staged test has failed. Postcondition: the attempt and any retest are recorded, with the baseline still active.
          */
         @Override public void execute(CommandContext context) throws InterruptedException {
             context.repairUpgrade();
@@ -121,7 +121,7 @@ sealed interface AgentCommand {
         /**
          * @param context current decision with a committed release or a verified LLM patch
          * @throws InterruptedException on cancellation
-         * Postcondition: the source fix outcome is recorded independently of promotion.
+         * Precondition: the release transaction has closed. Postcondition: the source fix outcome is recorded independently of promotion.
          */
         @Override public void execute(CommandContext context) throws InterruptedException {
             context.openFixPr();
@@ -134,7 +134,7 @@ sealed interface AgentCommand {
          * @param context open transaction with a tentatively activated candidate
          * @throws IOException if restoration cannot be confirmed
          * @throws InterruptedException on cancellation
-         * Postcondition: the baseline is active and rollback is recorded on success.
+         * Precondition: a candidate is tentatively active. Postcondition: the baseline is active and rollback is recorded on success.
          */
         @Override public void execute(CommandContext context) throws IOException, InterruptedException {
             context.rollback();
