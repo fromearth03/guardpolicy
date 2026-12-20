@@ -242,7 +242,7 @@ public final class AgentSupervisor implements AutoCloseable {
 
     /**
      * Stops new submissions and waits briefly for accepted work, then interrupts workers.
-     * Postcondition: scheduling has stopped and workers cannot accept additional work.
+     * Precondition: none. Postcondition: scheduling has stopped and workers cannot accept additional work.
      */
     @Override public void close() {
         synchronized (this) {

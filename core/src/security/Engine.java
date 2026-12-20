@@ -86,7 +86,7 @@ public final class Engine {
         /**
          * Returns the telemetry values.
          * @return immutable observation map
-         * Postcondition: callers cannot alter event state.
+         * Precondition: none. Postcondition: callers cannot alter event state.
          */
         @Override public Map<String, Object> values() { assert valid(values); return Map.copyOf(values); }
     }
@@ -184,19 +184,19 @@ public final class Engine {
         /**
          * Returns the names of the matched rules.
          * @return immutable matched rules in source order
-         * Postcondition: the result is unchanged.
+         * Precondition: none. Postcondition: the result is unchanged.
          */
         @Override public List<String> matchedRules() { return List.copyOf(matchedRules); }
         /**
          * Returns the actions that survived conflict resolution.
          * @return immutable permitted actions
-         * Postcondition: the result is unchanged.
+         * Precondition: none. Postcondition: the result is unchanged.
          */
         @Override public List<Action> actions() { return List.copyOf(actions); }
         /**
          * Returns the reasons actions were removed.
          * @return immutable suppression reasons
-         * Postcondition: the result is unchanged.
+         * Precondition: none. Postcondition: the result is unchanged.
          */
         @Override public List<String> suppressed() { return List.copyOf(suppressed); }
     }
@@ -312,7 +312,7 @@ public final class Engine {
         /**
          * Returns the diagnostics in source order.
          * @return an immutable copy of the diagnostics
-         * Postcondition: the result is unchanged.
+         * Precondition: none. Postcondition: the result is unchanged.
          */
         @Override public List<String> errors() { return List.copyOf(errors); }
     }

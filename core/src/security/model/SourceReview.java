@@ -16,6 +16,7 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
      * @throws NullPointerException if a required value is missing
      * @throws IllegalArgumentException if the commit or a probability is invalid
      * Precondition: run and report are nonnull, their commits are equal and every probability is in [0, 1].
+     * Postcondition: later edits to the supplied report cannot change this review.
      */
     public SourceReview {
         Objects.requireNonNull(run);
@@ -32,6 +33,7 @@ public record SourceReview(WorkflowRun run, JsonObject report) {
     /**
      * Returns an independent report snapshot.
      * @return deep copy of the LineVul report
+     * Precondition: none. Postcondition: this review is unchanged.
      */
     @Override public JsonObject report() { return report.deepCopy(); }
 
