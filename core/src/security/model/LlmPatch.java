@@ -85,7 +85,7 @@ public record LlmPatch(String packageName, String fromVersion, String toVersion,
     /**
      * Returns the proposed source replacements.
      * @return immutable map of application paths to replacement contents
-     * Postcondition: callers cannot alter the proposal.
+     * Precondition: none. Postcondition: callers cannot alter the proposal.
      */
     @Override public Map<String, String> files() {
         assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);

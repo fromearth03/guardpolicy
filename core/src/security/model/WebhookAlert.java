@@ -48,7 +48,7 @@ public record WebhookAlert(String ecosystem, String packageName, List<String> ad
     /**
      * Returns the GHSA and CVE identifiers named by the delivery.
      * @return immutable identifiers
-     * Postcondition: the alert is unchanged.
+     * Precondition: none. Postcondition: the alert is unchanged.
      */
     @Override public List<String> advisoryIds() { return List.copyOf(advisoryIds); }
 
