@@ -89,7 +89,9 @@ public record LlmPatch(String packageName, String fromVersion, String toVersion,
      */
     @Override public Map<String, String> files() {
         assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
-        return Map.copyOf(files);
+        var copy = Map.copyOf(files);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        return copy;
     }
 
     /**
@@ -100,6 +102,9 @@ public record LlmPatch(String packageName, String fromVersion, String toVersion,
      * Postcondition: the original proposal is unchanged.
      */
     public LlmPatch withVerification(boolean passed) {
-        return new LlmPatch(packageName, fromVersion, toVersion, model, files, passed, testOutput);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        var updated = new LlmPatch(packageName, fromVersion, toVersion, model, files, passed, testOutput);
+        assert checkRep(packageName, fromVersion, toVersion, model, files, testOutput);
+        return updated;
     }
 }
