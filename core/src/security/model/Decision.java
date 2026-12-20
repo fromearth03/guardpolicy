@@ -123,25 +123,25 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
     /**
      * Returns the names of the rules that matched.
      * @return immutable matched rules
-     * Postcondition: the decision is unchanged.
+     * Precondition: none. Postcondition: the decision is unchanged.
      */
     @Override public List<String> matchedRules() { return List.copyOf(matchedRules); }
     /**
      * Returns the executed actions.
      * @return immutable actions in execution order
-     * Postcondition: the decision is unchanged.
+     * Precondition: none. Postcondition: the decision is unchanged.
      */
     @Override public List<String> actions() { return List.copyOf(actions); }
     /**
      * Returns skipped actions and diagnostics.
      * @return immutable suppressions
-     * Postcondition: the decision is unchanged.
+     * Precondition: none. Postcondition: the decision is unchanged.
      */
     @Override public List<String> suppressed() { return List.copyOf(suppressed); }
     /**
      * Returns the dependency path evidence.
      * @return immutable finding paths
-     * Postcondition: the decision is unchanged.
+     * Precondition: none. Postcondition: the decision is unchanged.
      */
     @Override public List<FindingPath> paths() { return List.copyOf(paths); }
 
@@ -193,7 +193,7 @@ public record Decision(String project, ScanEvent.Source source, String timestamp
         /**
          * Returns the dependency chain.
          * @return immutable chain, empty if unavailable
-         * Postcondition: the path is unchanged.
+         * Precondition: none. Postcondition: the path is unchanged.
          */
         @Override public List<Dependency> path() { return List.copyOf(path); }
     }

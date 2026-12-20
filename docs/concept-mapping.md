@@ -584,6 +584,5 @@ verify exactly-once dispatch for concurrent duplicates within the recent alert c
    (`Engine.java:64`) but not by the compiler.
 4. `DecisionLog.append` rewrites the current JSON array atomically, so readers never see a
    partial file. A file holds at most 500 decisions. Then the log continues in a new file.
-5. The Mermaid diagrams in `docs/uml.md` were written by hand and were not rendered by a
-   Mermaid tool in this environment. Render them (for example with GitHub or
-   `mmdc`) before submission.
+5. The Mermaid diagrams in `docs/uml.md` and `docs/architecture.md` were written by hand. All
+   eight were rendered with Mermaid 11 on 20 December 2026 without errors.
